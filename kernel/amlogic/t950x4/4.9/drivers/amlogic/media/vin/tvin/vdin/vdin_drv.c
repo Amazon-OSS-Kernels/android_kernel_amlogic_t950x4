@@ -313,9 +313,18 @@ void vdin_close_fe(struct vdin_dev_s *devp)
 
 	pr_info("%s ok\n", __func__);
 }
+
+static bool vdin_need_game_mode(struct vdin_dev_s *devp)
+{
+	if (devp->fmt_info_p->scan_mode != TVIN_SCAN_MODE_INTERLACED)
+		return true;
+	else
+		return false;
+}
+
 static void vdin_game_mode_check(struct vdin_dev_s *devp)
 {
-	if ((game_mode == 1) && (!IS_TVAFE_ATV_SRC(devp->parm.port))) {
+	if (game_mode == 1 && vdin_need_game_mode(devp)) {
 		if (devp->h_active > 720 && ((devp->parm.info.fps == 50) ||
 			(devp->parm.info.fps == 60))) {
 			if (cpu_after_eq(MESON_CPU_MAJOR_ID_TL1) && (panel_reverse == 0)) {
@@ -4225,6 +4234,7 @@ static int vdin_drv_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(pdev->dev.of_node, "frame_buff_num",
 				   &vdevp->frame_buff_num);
+#ifdef CONFIG_ENABLE_HDMIIN_DELAY
 	if (ret) {
 		if (!vdevp->index)
 			/* dts not config vdin0 default 6 buffers */
@@ -4233,6 +4243,10 @@ static int vdin_drv_probe(struct platform_device *pdev)
 			/* dts not config vdin1 default 4 buffers */
 			vdevp->frame_buff_num = 4;
 	}
+#else
+	if (ret)
+		vdevp->frame_buff_num = 0;
+#endif
 
 	/* init vdin parameters */
 	vdevp->flags = VDIN_FLAG_NULL;

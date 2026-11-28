@@ -28,6 +28,7 @@
 #include "amlfrontend.h"
 #include "demod_dbg.h"
 #include "dvbt_func.h"
+#include "isdbt_func.h"
 #include "dvbs_diseqc.h"
 
 static unsigned int dtmb_mode;
@@ -1007,12 +1008,14 @@ static void info_show(void)
 	unsigned int debug_mode = aml_demod_debug;
 	char chip_name[30];
 	struct aml_demod_sts demod_sts;
+	u32 ber;
 
 	PR_INFO("DTV DEMOD state:\n");
 	PR_INFO("demod_thread: %d.\n", devp->demod_thread);
 	get_chip_name(devp, chip_name);
 	PR_INFO("hw version chip: %d, %s.\n", devp->data->hw_ver, chip_name);
-	PR_INFO("version: %s.\n", DTVDEMOD_VER);
+	PR_INFO("version: %s-%s, T2 FW ver: %s.\n", AMLDTVDEMOD_VER,
+			DTVDEMOD_VER, AMLDTVDEMOD_T2_FW_VER);
 	aml_diseqc_status(&devp->diseqc);
 
 	c = &devp->frontend.dtv_property_cache;
@@ -1093,6 +1096,9 @@ static void info_show(void)
 	}
 
 	PR_INFO("tuner strength: %d, 0x%x\n", strength, strength);
+
+	if (!aml_dtvdm_read_ber(&devp->frontend, &ber))
+		PR_INFO("ber=%d\n", ber);
 }
 
 static void dump_regs(struct amldtvdemod_device_s *devp)
@@ -1202,6 +1208,7 @@ static ssize_t dtv_dmd_attr_store(struct class *cls,
 {
 	char *buf_orig, *parm[47] = {NULL};
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
+	struct isdbt_tmcc_info tmcc_info;
 	unsigned int capture_start = 0;
 	unsigned int val = 0;
 	unsigned int addr = 0;
@@ -1458,13 +1465,13 @@ static ssize_t dtv_dmd_attr_store(struct class *cls,
 		}
 	} else if (!strcmp(parm[0], "isdbtr")) {
 		if (parm[1] && (kstrtouint(parm[1], 16, &addr)) == 0) {
-			val = dvbt_isdbt_rd_reg(addr);
+			val = dvbt_isdbt_rd_reg_new(addr);
 			PR_INFO("isdbt rd addr:0x%x, val:0x%x\n", addr, val);
 		}
 	} else if (!strcmp(parm[0], "isdbtw")) {
 		if (parm[1] && (kstrtouint(parm[1], 16, &addr)) == 0) {
 			if (parm[2] && (kstrtouint(parm[2], 16, &val)) == 0) {
-				dvbt_isdbt_wr_reg(addr, val);
+				dvbt_isdtb_wr_reg_new(addr, val);
 				PR_INFO("isdbt wr addr:0x%x, val:0x%x\n", addr, val);
 			}
 		}
@@ -1507,6 +1514,8 @@ static ssize_t dtv_dmd_attr_store(struct class *cls,
 			devp->timeout_ddr_leave = val;
 	} else if (!strcmp(parm[0], "register_dmc")) {
 		demod_dmc_notifier();
+	} else if (!strcmp(parm[0], "tmcc")) {
+		isdbt_get_tmcc_info(&tmcc_info);
 	} else {
 		PR_INFO("invalid command: %s.\n", parm[0]);
 	}
@@ -1676,6 +1685,14 @@ static ssize_t diseq_cmd_store(struct class *cla, struct class_attribute *attr,
 	struct dvb_diseqc_master_cmd cmd;
 	/*int ret;*/
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
+	struct dvb_frontend *fe;
+
+	if (unlikely(!devp)) {
+		PR_ERR("%s:devp is NULL\n", __func__);
+		return -1;
+	}
+
+	fe = &devp->frontend;
 
 	cnt = sscanf(bu, "%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
 		    &tmpbuf[0], &tmpbuf[1], &tmpbuf[2], &tmpbuf[3],
@@ -1693,7 +1710,7 @@ static ssize_t diseq_cmd_store(struct class *cla, struct class_attribute *attr,
 	}
 	cmd.msg_len = cnt;
 	/* send diseqc msg */
-	aml_diseqc_send_cmd(&devp->diseqc, &cmd);
+	aml_diseqc_send_master_cmd(fe, &cmd);
 
 	return count;
 }

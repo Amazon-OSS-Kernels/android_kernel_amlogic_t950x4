@@ -54,9 +54,11 @@
 
 
 #include <linux/dvb/aml_demod.h>
+
 #include "demod_func.h"
 #include "demod_dbg.h"
 #include "dvbt_func.h"
+#include "isdbt_func.h"
 #include "dvbs.h"
 #include "dvbc_func.h"
 #include "dvbs_diseqc.h"
@@ -73,6 +75,7 @@
 //It is a timeout which is used for check atsc signal
 #define ATSC_TIME_CHECK_SIGNAL 600
 #define ATSC_TIME_START_CCI 1500
+#define T2_SINGNAL_STRENGTH_MIN_THR -113
 
 MODULE_PARM_DESC(auto_search_std, "\n\t\t atsc-c std&hrc search");
 static unsigned int auto_search_std;
@@ -87,8 +90,16 @@ static unsigned int atsc_t_lock_continuous_cnt = 1;
 module_param(atsc_t_lock_continuous_cnt, int, 0644);
 
 MODULE_PARM_DESC(atsc_t_lost_continuous_cnt, "\n\t\t atsc-t lost signal continuous counting");
-static unsigned int atsc_t_lost_continuous_cnt = 1;
+static unsigned int atsc_t_lost_continuous_cnt = 15;
 module_param(atsc_t_lost_continuous_cnt, int, 0644);
+
+MODULE_PARM_DESC(isdbt_lock_continuous_cnt, "\n\t\t isdbt lock signal continuous counting");
+static unsigned int isdbt_lock_continuous_cnt = 1;
+module_param(isdbt_lock_continuous_cnt, int, 0644);
+
+MODULE_PARM_DESC(isdbt_lost_continuous_cnt, "\n\t\t isdbt lost signal continuous counting");
+static unsigned int isdbt_lost_continuous_cnt = 1;
+module_param(isdbt_lost_continuous_cnt, int, 0644);
 
 MODULE_PARM_DESC(atsc_check_signal_time, "\n\t\t atsc check signal time");
 static unsigned int atsc_check_signal_time = ATSC_TIME_CHECK_SIGNAL;
@@ -119,10 +130,10 @@ static int dvb_tuner_delay = 100;
 module_param(dvb_tuner_delay, int, 0644);
 MODULE_PARM_DESC(dvb_atsc_count, "dvb_tuner_delay");
 
-static int blind_scan_new;
-module_param(blind_scan_new, int, 0644);
-MODULE_PARM_DESC(blind_scan_new, "blind_scan_new");
-
+unsigned char blind_scan_new = 0x2;
+module_param(blind_scan_new, byte, 0644);
+MODULE_PARM_DESC(blind_scan_new,
+		"blind_scan algorithm version: 0x0 1st, 0x1 2nd, 0x2 3rd");
 const char *name_reg[] = {
 	"demod",
 	"iohiu",
@@ -243,6 +254,8 @@ static void real_para_clear(struct aml_demod_para_real *para)
 	para->plp_num = 0;
 	para->fef_info = 0;
 	para->tps_cell_id = 0;
+	para->ber = 0;
+	para->strength = -120;
 }
 
 //static void dtvdemod_do_8vsb_rst(void)
@@ -825,7 +838,7 @@ static int gxtv_demod_dvbc_set_frontend(struct dvb_frontend *fe)
 	store_dvbc_qam_mode(c->modulation, param.symb_rate);
 
 	if (!cpu_after_eq(MESON_CPU_MAJOR_ID_TL1)) {
-		if ((param.mode == 3) && (devp->demod_status.tmp != ADC_MODE))
+		if (param.mode == 3 && devp->demod_status.tmp != ADC_MODE)
 			ret = Gxtv_Demod_Dvbc_Init(ADC_MODE);
 	}
 
@@ -886,37 +899,101 @@ static void gxtv_demod_dvbt_release(struct dvb_frontend *fe)
 
 }
 
-static int dvbt_isdbt_read_status(struct dvb_frontend *fe, enum fe_status *status)
+#define ISDBT_TIME_CHECK_SIGNAL 400
+#define ISDBT_FSM_CHECK_SIGNAL 7
+static int dvbt_isdbt_read_status(struct dvb_frontend *fe, enum fe_status *status, bool re_tune)
 {
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
-	int ilock;
 	unsigned char s = 0;
+	unsigned int fsm;
+	int lock, strength, snr10;
+	static int has_signal;
+	int lock_continuous_cnt = isdbt_lock_continuous_cnt > 1 ? isdbt_lock_continuous_cnt : 1;
+	int lost_continuous_cnt = isdbt_lost_continuous_cnt > 1 ? isdbt_lost_continuous_cnt : 1;
+
+	if (re_tune) {
+		devp->time_start = jiffies_to_msecs(jiffies);
+		*status = 0;
+		devp->last_status = 0;
+		has_signal = 0;
+		devp->last_lock = 0;
+
+		return 0;
+	}
+
+	strength = tuner_get_ch_power(fe);
+	if (tuner_find_by_name(fe, "r842"))
+		strength += 10;
+
+	if (strength < THRD_TUNER_STRENGTH_ISDBT) {
+		*status = FE_TIMEDOUT;
+		PR_ISDBT("no signal, strength=%d, need<%d\n", strength, THRD_TUNER_STRENGTH_ISDBT);
+
+		goto finish;
+	}
+
+	devp->time_passed = jiffies_to_msecs(jiffies) - devp->time_start;
+	fsm = dvbt_isdbt_rd_reg(0x2a << 2);
+	if ((fsm & 0xF) >= ISDBT_FSM_CHECK_SIGNAL)
+		has_signal = 1;
+	snr10 = (((dvbt_isdbt_rd_reg((0x0a << 2))) >> 20) & 0x3ff) * 10 / 8;
+	PR_ISDBT("fsm=0x%x, strength=%ddBm snr=%d.%ddB, time_passed=%dms\n",
+		fsm, strength, snr10 / 10, snr10 % 10, devp->time_passed);
 
 	s = dvbt_isdbt_rd_reg(0x0) >> 12 & 1;
+	if (s == 1)
+		lock = 1;
+	else if (devp->time_passed < ISDBT_TIME_CHECK_SIGNAL ||
+		(devp->time_passed < TIMEOUT_ISDBT && has_signal && devp->last_lock == 0))
+		lock = 0;
+	else
+		lock = -1;
 
-	if (s == 1) {
-		ilock = 1;
-		*status =
-			FE_HAS_LOCK | FE_HAS_SIGNAL | FE_HAS_CARRIER |
-			FE_HAS_VITERBI | FE_HAS_SYNC;
-	} else {
-		if (timer_not_enough(devp, D_TIMER_DETECT)) {
-			ilock = 0;
-			*status = 0;
-			PR_TIME("timer not enough\n");
-
+	//The status is updated only when the status continuously reaches the threshold of times
+	if (lock < 0) {
+		if (devp->last_lock >= 0) {
+			devp->last_lock = -1;
+			PR_ISDBT("==> lost signal first\n");
+		} else if (devp->last_lock <= -lost_continuous_cnt) {
+			devp->last_lock = -lost_continuous_cnt;
+			PR_ISDBT("==> lost signal continue\n");
 		} else {
-			ilock = 0;
-			*status = FE_TIMEDOUT;
-			timer_disable(devp, D_TIMER_DETECT);
+			devp->last_lock--;
+			PR_ISDBT("==> lost signal times:%d\n", devp->last_lock);
 		}
+
+		if (devp->last_lock <= -lost_continuous_cnt)
+			*status = FE_TIMEDOUT;
+		else
+			*status = 0;
+	} else if (lock > 0) {
+		if (devp->last_lock <= 0) {
+			devp->last_lock = 1;
+			PR_ISDBT("==> lock signal first\n");
+		} else if (devp->last_lock >= lock_continuous_cnt) {
+			devp->last_lock = lock_continuous_cnt;
+			PR_ISDBT("==> lock signal continue\n");
+		} else {
+			devp->last_lock++;
+			PR_ISDBT("==> lock signal times:%d\n", devp->last_lock);
+		}
+
+		if (devp->last_lock >= lock_continuous_cnt)
+			*status = FE_HAS_LOCK | FE_HAS_SIGNAL |
+				FE_HAS_CARRIER | FE_HAS_VITERBI | FE_HAS_SYNC;
+		else
+			*status = 0;
+	} else {
+		*status = 0;
+		PR_ISDBT("==> wait\n");
 	}
 
-	if (devp->last_lock != ilock) {
-		PR_INFO("%s: %s.\n", __func__,
-			ilock ? "!!  >> LOCK << !!" : "!! >> UNLOCK << !!");
-		devp->last_lock = ilock;
+finish:
+	if (devp->last_status != *status && *status != 0) {
+		PR_INFO("!!  >> %s << !!, freq=%d\n", *status == FE_TIMEDOUT ? "UNLOCK" : "LOCK",
+			fe->dtv_property_cache.frequency);
 	}
+	devp->last_status = *status;
 
 	return 0;
 }
@@ -926,19 +1003,21 @@ static int dvbt_read_status(struct dvb_frontend *fe, enum fe_status *status)
 	int ilock;
 	unsigned char s = 0;
 	int strength;
+	u16 rf_strength = 0;
 	int strength_limit = THRD_TUNER_STRENGTH_DVBT;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 	unsigned int tps_coderate, ts_fifo_cnt = 0, ts_cnt = 0, fec_rate = 0;
 
 	strength = tuner_get_ch_power(fe);
+	devp->real_para.strength = strength;
 	if (devp->tuner_strength_limit)
 		strength_limit = devp->tuner_strength_limit;
-
 	if (strength < strength_limit) {
 		*status = FE_TIMEDOUT;
 		devp->last_lock = -1;
 		devp->last_status = *status;
 		real_para_clear(&devp->real_para);
+		devp->real_para.strength = strength;
 		PR_DVBT("%s: tuner strength [%d] no signal(%d).\n",
 				__func__, strength, strength_limit);
 
@@ -952,6 +1031,7 @@ static int dvbt_read_status(struct dvb_frontend *fe, enum fe_status *status)
 			devp->last_lock = -1;
 			devp->last_status = *status;
 			real_para_clear(&devp->real_para);
+			devp->real_para.strength = strength;
 			PR_INFO("%s: not dvbt signal, unlock.\n",
 					__func__);
 
@@ -986,6 +1066,7 @@ static int dvbt_read_status(struct dvb_frontend *fe, enum fe_status *status)
 			timer_disable(devp, D_TIMER_DETECT);
 		}
 		real_para_clear(&devp->real_para);
+		devp->real_para.strength = strength;
 	}
 
 	/* porting from ST driver FE_368dvbt_LockFec() */
@@ -1048,7 +1129,9 @@ static int dvbt_read_status(struct dvb_frontend *fe, enum fe_status *status)
 			fec_rate = (dvbt_t2_rdb(R368TER_TPS_RCVD3) & 0x70) >> 4;
 		else
 			fec_rate = dvbt_t2_rdb(R368TER_TPS_RCVD3) & 0x07;
-
+		/* for call r842 dvbt agc slow */
+		if (tuner_find_by_name(fe, "r842") && fe->ops.tuner_ops.get_rf_strength)
+			fe->ops.tuner_ops.get_rf_strength(fe, &rf_strength);
 	} else {
 		if (((dvbt_t2_rdb(0x2901) & 0x0f) == 0x09) &&
 			((dvbt_t2_rdb(0x2901) & 0x40) == 0x40)) {
@@ -1112,6 +1195,7 @@ static int dvbt2_read_status(struct dvb_frontend *fe, enum fe_status *status)
 {
 	unsigned char s = 0;
 	int strength;
+	u16 rf_strength = 0;
 	int strength_limit = THRD_TUNER_STRENGTH_DVBT;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 	unsigned int p1_peak, val;
@@ -1126,16 +1210,18 @@ static int dvbt2_read_status(struct dvb_frontend *fe, enum fe_status *status)
 	}
 
 	strength = tuner_get_ch_power(fe);
+	devp->real_para.strength = strength;
 	if (devp->tuner_strength_limit)
 		strength_limit = devp->tuner_strength_limit;
 
-	if (strength < strength_limit) {
+	if ((tuner_find_by_name(fe, "r842") && strength < T2_SINGNAL_STRENGTH_MIN_THR) || (!tuner_find_by_name(fe, "r842") && strength < strength_limit)) {
 		if (!(no_signal_cnt++ % 20))
 			dvbt2_reset(devp, fe);
 		unlock_cnt = 0;
 		*status = FE_TIMEDOUT;
 		devp->last_status = *status;
 		real_para_clear(&devp->real_para);
+		devp->real_para.strength = strength;
 		PR_DVBT("%s: tuner strength [%d] no signal(%d).\n",
 				__func__, strength, strength_limit);
 
@@ -1177,11 +1263,13 @@ static int dvbt2_read_status(struct dvb_frontend *fe, enum fe_status *status)
 		plp_num = dvbt_t2_rdb(0x805);
 	}
 	snr &= 0x7ff;
-	snr = snr * 300 / 64;
+	snr = snr * 30 / 64; //dBx10.
+	if (snr > 190)
+		snr = snr + (snr - 190 + 5) / 10;
 
 #ifdef DVBT2_DEBUG_INFO
-	PR_DVBT("code_rate=%d, modu=%d, ldpc=%d, snr=%d.%d, l1post=%d.\n",
-		cr, modu, ldpc, snr / 100, snr % 100, l1post);
+	PR_DVBT("code_rate=%d, modu=%d, ldpc=%d, snr=%d dBx10, l1post=%d.\n",
+		cr, modu, ldpc, snr, l1post);
 	if (modu < 4)
 		PR_DVBT("minimum_snr_x10=%d\n", minimum_snr_x10[modu][cr]);
 	else
@@ -1228,14 +1316,19 @@ static int dvbt2_read_status(struct dvb_frontend *fe, enum fe_status *status)
 	if (devp->last_lock == CONTINUE_TIMES_LOCK) {
 		*status = FE_HAS_LOCK | FE_HAS_SIGNAL | FE_HAS_CARRIER |
 				FE_HAS_VITERBI | FE_HAS_SYNC;
-		devp->real_para.snr = snr / 10;
+		devp->real_para.snr = snr;
 		devp->real_para.modulation = modu;
 		devp->real_para.coderate = cr;
 		devp->real_para.plp_num = plp_num;
 		devp->real_para.fef_info = fef_info;
+
+		/* for call r842 dvbt agc slow */
+		if (tuner_find_by_name(fe, "r842") && fe->ops.tuner_ops.get_rf_strength)
+			fe->ops.tuner_ops.get_rf_strength(fe, &rf_strength);
 	} else if (devp->last_lock == -CONTINUE_TIMES_UNLOCK) {
 		*status = FE_TIMEDOUT;
 		real_para_clear(&devp->real_para);
+		devp->real_para.strength = strength;
 	} else {
 		*status = 0;
 	}
@@ -1277,11 +1370,46 @@ static int dvbt_read_ber(struct dvb_frontend *fe, u32 *ber)
 static int gxtv_demod_dvbt_read_signal_strength(struct dvb_frontend *fe,
 		s16 *strength)
 {
-	*strength = tuner_get_ch_power(fe);
+	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
+	
+	*strength = devp->real_para.strength;
 
-	if (tuner_find_by_name(fe, "r842"))
-		*strength += 7;
-	else if (tuner_find_by_name(fe, "mxl661"))
+	if (tuner_find_by_name(fe, "r842")) {
+		if (c->frequency == 474000000)
+			*strength -= 2;
+		else if (c->frequency == 666000000)
+			*strength -= 3;
+		else if (c->frequency == 690000000)
+			*strength -= 6;
+		else 
+			*strength -= 3;
+	} else if (tuner_find_by_name(fe, "mxl661"))
+		*strength += 3;
+
+	PR_DBGL("tuner strength is %d dbm\n", *strength);
+
+	return 0;
+}
+
+static int dtvdemod_dvbt2_read_signal_strength(struct dvb_frontend *fe,
+		s16 *strength)
+{
+	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
+	
+	*strength = devp->real_para.strength;
+
+	if (tuner_find_by_name(fe, "r842")) {
+		if (c->frequency == 474000000)
+			*strength += 15;
+		else if (c->frequency == 666000000)
+			*strength += 14;
+		else if (c->frequency == 690000000)
+			*strength += 11;
+		else 
+			*strength += 14;
+	} else if (tuner_find_by_name(fe, "mxl661"))
 		*strength += 3;
 
 	PR_DBGL("tuner strength is %d dbm\n", *strength);
@@ -1291,17 +1419,12 @@ static int gxtv_demod_dvbt_read_signal_strength(struct dvb_frontend *fe,
 
 static int dtvdemod_dvbs_read_ber(struct dvb_frontend *fe, u32 *ber)
 {
-	unsigned int value = 0;
+	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 
-	/* 0xe60 = 0x75 */
-	value = ((dvbs_rd_byte(0xe61) & 0x7f) << 16) +
-			((dvbs_rd_byte(0xe62) & 0xff) << 8) +
-			(dvbs_rd_byte(0xe63) & 0xff);
+	/* x e10 */
+	*ber = devp->real_para.ber;
 
-	/* x 1e7 */
-	*ber = (value * 10000000) / ((1 << 20) * 8 * 188);
-
-	PR_DVBS("%s: value %d, ber %d.\n", __func__, value, *ber);
+	PR_DVBS("%s: ber %d E-10\n", __func__, *ber);
 
 	return 0;
 }
@@ -1343,13 +1466,28 @@ static int dtvdemod_dvbs_read_signal_strength(struct dvb_frontend *fe, s16 *stre
 	}
 
 	*strength = tuner_get_ch_power(fe);
+	PR_DBGL("read from tuner is %d dbm\n", *strength);
+	if (tuner_find_by_name(fe, "rt720")) {
+		if (*strength <= -54)
+			*strength -= 10;
+		else if (*strength <= -50)
+			*strength -= 9;
+		else if (*strength <= -33)
+			*strength -= 7;
+		else if (*strength == -32)
+			*strength -= 6;
+		else if (*strength == -31)
+			*strength -= 5;
+		else if (*strength <= -9)
+			*strength -= 4;
 
-	if (*strength <= -57) {
-		PR_DBGL("tuner strength = %d dbm\n", *strength);
+		if (*strength <= -66)
+			*strength += dvbs_get_signal_strength_off_rt720();
+	} else if (*strength <= -57) {
 		*strength += dvbs_get_signal_strength_off();
 	}
 
-	PR_DBGL("tuner strength is %d dbm\n", *strength);
+	PR_DBGL("final strength is %d dbm\n", *strength);
 
 	return 0;
 }
@@ -1389,7 +1527,9 @@ static int dvbt2_read_snr(struct dvb_frontend *fe, u16 *snr)
 
 static int dvbs_read_snr(struct dvb_frontend *fe, u16 *snr)
 {
-	*snr = dvbs_get_quality();
+	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
+
+	*snr = devp->real_para.snr;
 
 	PR_DVBS("demod snr is %d.%d\n", *snr / 10, *snr % 10);
 
@@ -1464,6 +1604,7 @@ static int dvbt_isdbt_set_frontend(struct dvb_frontend *fe)
 	/* 3 is DTMB, 4 is ATSC */
 	param.dat0 = 1;
 	devp->last_lock = -1;
+	devp->last_status = 0;
 
 	if (demod_is_t5d_cpu(devp)) {
 		dvbt_isdbt_wr_reg((0x2 << 2), 0x111021b);
@@ -1558,6 +1699,8 @@ int dvbt_isdbt_Init(void)
 
 	memset(&sys, 0, sizeof(sys));
 	memset(&devp->demod_status, 0, sizeof(devp->demod_status));
+
+	devp->last_status = 0;
 
 	devp->demod_status.delsys = SYS_ISDBT;
 	sys.adc_clk = ADC_CLK_24M;
@@ -1655,8 +1798,6 @@ static int gxtv_demod_atsc_read_status(struct dvb_frontend *fe,
 			FE_HAS_VITERBI | FE_HAS_SYNC;
 		return 0;
 	}
-	if (!get_dtvpll_init_flag())
-		return 0;
 
 	/* j83b */
 	if ((c->modulation <= QAM_AUTO) && (c->modulation != QPSK)) {
@@ -1674,7 +1815,7 @@ static int gxtv_demod_atsc_read_status(struct dvb_frontend *fe,
 					atsc_read_reg_v4(ATSC_FEC_BER) - devp->ber_base);
 			}
 		} else {
-			if ((s == 0) && (devp->last_lock == 1) && (atsc_read_reg(0x0980) >= 0x76)) {
+			if (s == 0 && devp->last_lock == 1 && (atsc_read_reg(0x0980) >= 0x76)) {
 				s = 1;
 				PR_ATSC("[rsj] unlock,but fsm >= 0x76\n");
 			}
@@ -1803,6 +1944,30 @@ static int gxtv_demod_atsc_read_ucblocks(struct dvb_frontend *fe, u32 *ucblocks)
 	return 0;
 }
 
+static int get_hw_id_ch2(void)
+{
+	char val_buf[64];
+	int ret;
+	int hw_id_ch2 = 0;
+
+	char *rootfsmtd_ptr = strstr(saved_command_line,
+		"androidboot.hw_id=");
+	if (rootfsmtd_ptr) {
+	/*[JUSTIFY-SSCANF] use sscanf to get the kerne cmd paramter for androidboot.hw_id= androidboot.hw_id is from uboot,it size is 20, so it will not cause overflow.*/
+		ret = sscanf(rootfsmtd_ptr,
+		"androidboot.hw_id=%s", val_buf);
+		if (ret == -1)
+			return -1;
+		pr_info("Found androidboot.hw_id=%s\n",
+		val_buf);
+	}
+	ret = kstrtoint(val_buf, 10, &hw_id_ch2);
+	if (ret)
+		return -1;
+	return hw_id_ch2;
+}
+
+extern int idme_get_config_name(char *config_name);
 static int gxtv_demod_atsc_set_frontend(struct dvb_frontend *fe)
 {
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
@@ -1815,6 +1980,9 @@ static int gxtv_demod_atsc_set_frontend(struct dvb_frontend *fe)
 	/*[0]: specturm inverse(1),normal(0); [1]:if_frequency*/
 	unsigned int tuner_freq[2] = {0};
 	enum fe_delivery_system delsys = devp->last_delsys;
+	char idme_config_name[64] = {0};
+
+	idme_get_config_name(idme_config_name);
 
 	PR_INFO("%s: delsys:%d, freq:%d, symbol_rate:%d, bw:%d, modul:%d, invert:%d.\n",
 			__func__, c->delivery_system, c->frequency, c->symbol_rate,
@@ -1828,7 +1996,36 @@ static int gxtv_demod_atsc_set_frontend(struct dvb_frontend *fe)
 	devp->freq = c->frequency / 1000;
 	devp->last_lock = -1;
 	devp->atsc_mode = c->modulation;
+
+	if (c->modulation > QAM_AUTO) {
+		if (fe->ops.tuner_ops.get_if_frequency)
+			fe->ops.tuner_ops.get_if_frequency(fe, tuner_freq);
+		if (cpu_after_eq(MESON_CPU_MAJOR_ID_TL1)) {
+			/*bit 2: invert spectrum, for r842 tuner AGC control*/
+			if (tuner_freq[0] == 1)
+				atsc_write_reg_v4(ATSC_DEMOD_REG_0X56, 0x4);
+			else
+				atsc_write_reg_v4(ATSC_DEMOD_REG_0X56, 0x0);
+
+			if (tuner_find_by_name(fe, "r842")) {
+				/* adjust IF AGC bandwidth, default 0x40208007. */
+				/* for atsc agc speed test >= 85Hz. */
+				atsc_write_reg_v4(ATSC_AGC_REG_0X42, 0x40208003);
+
+				//agc target
+				if ((get_hw_id_ch2() == 0) && (strstr(idme_config_name, "hadrianQ"))) {
+					atsc_write_reg_bits_v4(ATSC_AGC_REG_0X40, 25, 0, 8);
+				} else {
+					atsc_write_reg_bits_v4(ATSC_AGC_REG_0X40, atsc_agc_target, 0, 8);
+				}
+			}
+		}
+	}
+
 	tuner_set_params(fe);
+
+	if (tuner_find_by_name(fe, "r842") && c->modulation > QAM_AUTO)
+		msleep(200);
 
 	if ((c->modulation <= QAM_AUTO) && (c->modulation != QPSK)) {
 		if (cpu_after_eq(MESON_CPU_MAJOR_ID_TL1)) {
@@ -1867,8 +2064,6 @@ static int gxtv_demod_atsc_set_frontend(struct dvb_frontend *fe)
 			qam_write_reg(0x30, 0x41f2f69);
 		}
 	} else if (c->modulation > QAM_AUTO) {
-		if (fe->ops.tuner_ops.get_if_frequency)
-			fe->ops.tuner_ops.get_if_frequency(fe, tuner_freq);
 		if (cpu_after_eq(MESON_CPU_MAJOR_ID_TL1)) {
 			Val_0x6a.bits = atsc_read_reg_v4(ATSC_DEMOD_REG_0X6A);
 			Val_0x6a.b.peak_thd = 0x6;//Let CCFO Quality over 6
@@ -1884,20 +2079,6 @@ static int gxtv_demod_atsc_set_frontend(struct dvb_frontend *fe)
 			atsc_write_reg_v4(ATSC_DEMOD_REG_0X5D, 0x14400202);
 			/* CW bin frequency */
 			atsc_write_reg_v4(ATSC_DEMOD_REG_0X61, 0x2ee);
-
-			/*bit 2: invert specturm, for r842 tuner AGC control*/
-			if (tuner_freq[0] == 1)
-				atsc_write_reg_v4(ATSC_DEMOD_REG_0X56, 0x4);
-			else
-				atsc_write_reg_v4(ATSC_DEMOD_REG_0X56, 0x0);
-
-			if (tuner_find_by_name(fe, "r842")) {
-				/* adjust IF AGC bandwidth, default 0x40208007. */
-				/* for atsc agc speed test >= 85Hz. */
-				atsc_write_reg_v4(ATSC_AGC_REG_0X42, 0x40208003);
-				/* agc target */
-				atsc_write_reg_bits_v4(ATSC_AGC_REG_0X40, atsc_agc_target, 0, 8);
-			}
 
 			if (devp->demod_status.adc_freq == ADC_CLK_24M) {
 				if (tuner_find_by_name(fe, "r842") &&
@@ -2210,6 +2391,56 @@ static int atsc_j83b_read_status(struct dvb_frontend *fe, enum fe_status *status
 	return 0;
 }
 
+static void atsc_optimize_cn(bool reset)
+{
+	unsigned int r_c3, ave_c3, r_a9, r_9e, r_d8, ave_d8;
+	static unsigned int arr_c3[10] = { 0 };
+	static unsigned int arr_d8[10] = { 0 };
+	static unsigned int times;
+
+	if (!cpu_after_eq(MESON_CPU_MAJOR_ID_TL1))
+		return;
+
+	if (reset) {
+		times = 0;
+		memset(arr_c3, 0, sizeof(int) * 10);
+		memset(arr_d8, 0, sizeof(int) * 10);
+		return;
+	}
+
+	times++;
+	if (times == 10000)
+		times = 20;
+	r_c3 = atsc_read_reg_v4(ATSC_EQ_REG_0XC3);
+	r_d8 = atsc_read_reg_v4(ATSC_EQ_REG_0XD8);
+	arr_c3[times % 10] = r_c3;
+	arr_d8[times % 10] = r_d8;
+	if (times < 10) {
+		ave_c3 = 0;
+		ave_d8 = 0;
+	} else {
+		ave_c3 = (arr_c3[0] + arr_c3[1] + arr_c3[2] + arr_c3[3] + arr_c3[4] +
+			arr_c3[5] + arr_c3[6] + arr_c3[7] + arr_c3[8] + arr_c3[9]) / 10;
+		ave_d8 = (arr_d8[0] + arr_d8[1] + arr_d8[2] + arr_d8[3] + arr_d8[4] +
+			arr_d8[5] + arr_d8[6] + arr_d8[7] + arr_d8[8] + arr_d8[9]) / 10;
+	}
+
+	r_a9 = atsc_read_reg_v4(ATSC_EQ_REG_0XA9);
+	r_9e = atsc_read_reg_v4(ATSC_EQ_REG_0X9E);
+	PR_ATSC("r_a9=0x%x, r_9e=0x%x, ave_c3=0x%x, ave_d8=0x%x\n", r_a9, r_9e, ave_c3, ave_d8);
+	if ((r_a9 != 0x77744 || r_9e != 0xd0d0d09) &&
+		ave_d8 < 0x1000 && ave_c3 > 0x240) {
+		PR_ATSC("set cn to 15dB\n");
+		atsc_write_reg_v4(ATSC_EQ_REG_0XA9, 0x77744);
+		atsc_write_reg_v4(ATSC_EQ_REG_0X9E, 0xd0d0d09);
+	} else if ((r_a9 != 0x44444 || r_9e != 0xa080809) &&
+		(ave_d8 > 0x2000 || (ave_c3 < 0x170 && ave_c3 != 0))) {
+		PR_ATSC("set cn to 15.8dB\n");
+		atsc_write_reg_v4(ATSC_EQ_REG_0XA9, 0x44444);
+		atsc_write_reg_v4(ATSC_EQ_REG_0X9E, 0xa080809);
+	}
+}
+
 static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, unsigned int re_tune)
 {
 	int fsm_status;//0:none;1:lock;-1:lost
@@ -2222,11 +2453,7 @@ static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, un
 	//Threshold value of times of continuous lock and lost
 	int lock_continuous_cnt = atsc_t_lock_continuous_cnt > 1 ? atsc_t_lock_continuous_cnt : 1;
 	int lost_continuous_cnt = atsc_t_lost_continuous_cnt > 1 ? atsc_t_lost_continuous_cnt : 1;
-
-	if (!unlikely(devp)) {
-		PR_ERR("%s, devp is NULL\n", __func__);
-		return;
-	}
+	int tuner_strength_threshold = THRD_TUNER_STRENGTH_ATSC;
 
 	if (re_tune) {
 		lock_status = 0;
@@ -2234,11 +2461,9 @@ static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, un
 		peak = 0;
 		devp->time_start = jiffies_to_msecs(jiffies);
 		*status = 0;
+		atsc_optimize_cn(true);
 		return;
 	}
-
-	if (!get_dtvpll_init_flag())
-		return;
 
 	strength = tuner_get_ch_power(fe);
 
@@ -2248,14 +2473,14 @@ static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, un
 		if (strength <= -80)
 			strength = atsc_get_power_strength(atsc_read_reg_v4(0x44) & 0xfff,
 					strength);
-		atsc_check_signal_time = 2000;
+		tuner_strength_threshold = -89;
 	}
 
-	if (strength < THRD_TUNER_STRENGTH_ATSC) {
+	if (strength < tuner_strength_threshold) {
 		*status = FE_TIMEDOUT;
 		devp->last_status = *status;
 		PR_ATSC("%s: tuner strength [%d] no signal(%d).\n",
-				__func__, strength, THRD_TUNER_STRENGTH_ATSC);
+				__func__, strength, tuner_strength_threshold);
 		return;
 	}
 
@@ -2265,6 +2490,7 @@ static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, un
 	sys_sts = atsc_read_reg_v4(ATSC_CNTR_REG_0X2E) & 0xff;
 	PR_ATSC("fsm=0x%x, time_passed=%d\n", sys_sts, devp->time_passed);
 	if (sys_sts >= ATSC_SYNC_LOCK) {
+		atsc_optimize_cn(false);
 		fsm_status = 1;
 		peak = 1;//atsc signal
 	} else if (sys_sts >= (CR_PEAK_LOCK & 0xf0)) {
@@ -2337,11 +2563,11 @@ static void atsc_read_status(struct dvb_frontend *fe, enum fe_status *status, un
 	}
 
 finish:
-	devp->last_status = *status;
-
-	if (devp->last_status != *status && *status != 0)
+	if (devp->last_status != *status && *status != 0) {
 		PR_INFO("!!  >> %s << !!, freq=%d\n", *status == FE_TIMEDOUT ? "UNLOCK" : "LOCK",
 			fe->dtv_property_cache.frequency);
+		devp->last_status = *status;
+	}
 }
 
 static int gxtv_demod_atsc_tune(struct dvb_frontend *fe, bool re_tune,
@@ -2424,16 +2650,14 @@ static int dvbt_isdbt_tune(struct dvb_frontend *fe, bool re_tune,
 	 */
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 
-	*delay = HZ/2;
+	*delay = HZ / 20;
 
 	if (re_tune) {
-
-		timer_begain(devp, D_TIMER_DETECT);
 		PR_INFO("%s: re_tune.\n", __func__);
 		devp->en_detect = 1; /*fist set*/
 
 		dvbt_isdbt_set_frontend(fe);
-		dvbt_isdbt_read_status(fe, status);
+		dvbt_isdbt_read_status(fe, status, re_tune);
 		return 0;
 	}
 
@@ -2442,19 +2666,7 @@ static int dvbt_isdbt_tune(struct dvb_frontend *fe, bool re_tune,
 		return 0;
 	}
 	/*polling*/
-	dvbt_isdbt_read_status(fe, status);
-
-	if (*status & FE_HAS_LOCK) {
-		timer_disable(devp, D_TIMER_SET);
-	} else {
-		if (!timer_is_en(devp, D_TIMER_SET))
-			timer_begain(devp, D_TIMER_SET);
-	}
-
-	if (timer_is_enough(devp, D_TIMER_SET)) {
-		dvbt_isdbt_set_frontend(fe);
-		timer_disable(devp, D_TIMER_SET);
-	}
+	dvbt_isdbt_read_status(fe, status, re_tune);
 
 	return 0;
 }
@@ -3257,16 +3469,20 @@ unsigned int dvbc_auto_fast(struct dvb_frontend *fe, unsigned int *delay, bool r
 	qam_mode = dvbc_switch_qam(qam_mode);
 	demod_dvbc_set_qam(qam_mode);
 
-	// Avoid 16QAM output abnormal.
-	if (qam_mode == QAM_MODE_16 ||
-		qam_mode == QAM_MODE_32)
-		demod_dvbc_fsm_reset();
-
 	if (qam_mode == QAM_MODE_256 ||
 		qam_mode == QAM_MODE_128) {
 		*delay = HZ / 2;//500ms
 	} else {
 		*delay = HZ / 5;//200ms
+	}
+
+	// Avoid 16QAM output abnormal.
+	if (qam_mode == QAM_MODE_16 ||
+		qam_mode == QAM_MODE_32) {
+		demod_dvbc_fsm_reset();
+
+		if (tuner_find_by_name(fe, "r836"))
+			*delay = HZ / 2;//500ms
 	}
 
 	// after switch qam, check the sr.
@@ -3828,7 +4044,7 @@ static int dtvdemod_dvbs_set_ch(struct aml_demod_sta *demod_sta)
  * should be moved to the specified user band freq first,
  * then reset fe->dtv_property_cache.frequency with the target userband freq.
  */
-static int dtvdemod_dvbs_unicable_change_channel(struct dvb_frontend *fe)
+int dtvdemod_dvbs_unicable_change_channel(struct dvb_frontend *fe)
 {
 	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
@@ -3869,21 +4085,12 @@ static int dtvdemod_dvbs_unicable_change_channel(struct dvb_frontend *fe)
 		return -EINVAL;
 	}
 
-	ret = aml_diseqc_send_cmd(&devp->diseqc, &cmd);
-	if (ret <= 0) {
-		PR_ERR("%s: aml_diseqc_send_cmd failed %d\n", __func__, ret);
+	ret = aml_diseqc_send_master_cmd(fe, &cmd);
+	if (ret < 0) {
+		PR_ERR("%s: aml_diseqc_send_master_cmd failed %d\n", __func__, ret);
 		return ret;
 	}
 	c->frequency = devp->singlecable_param.frequency;
-
-	//after sending unicable cmd, reset the voltage for H polarization.
-	if ((devp->singlecable_param.version == SINGLECABLE_VERSION_1_EN50494 &&
-			(devp->singlecable_param.bank & 0x2)) ||
-			(devp->singlecable_param.version == SINGLECABLE_VERSION_2_EN50607 &&
-			(devp->singlecable_param.committed & 0x2))) {
-		mdelay(5);
-		aml_diseqc_set_voltage(fe, SEC_VOLTAGE_18);
-	}
 
 	return ret;
 }
@@ -3926,11 +4133,13 @@ int dtvdemod_dvbs_set_frontend(struct dvb_frontend *fe)
 }
 
 static int dtvdemod_dvbs_blind_check_signal(struct dvb_frontend *fe,
-		unsigned int freq_khz, int *next_step_khz)
+		unsigned int freq_khz, int *next_step_khz, int *signal_state)
 {
 	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
-	int ret = 0;
+	int ret = 0, next_step_khz1 = 0, asperity = 0;
+	s16 strength = 0;
+
 #ifdef DVBS_BLIND_SCAN_DEBUG
 	unsigned int fld_value[2] = { 0 };
 	int i = 0;
@@ -3938,7 +4147,7 @@ static int dtvdemod_dvbs_blind_check_signal(struct dvb_frontend *fe,
 #endif
 	/* set tuner */
 	c->frequency = freq_khz; // KHz
-	if (tuner_find_by_name(fe, "rt710")) {
+	if (tuner_find_by_name(fe, "rt710") || tuner_find_by_name(fe, "rt720")) {
 		c->bandwidth_hz = 45000000;
 		c->symbol_rate = 45000000;
 	} else {
@@ -3961,6 +4170,7 @@ static int dtvdemod_dvbs_blind_check_signal(struct dvb_frontend *fe,
 
 	usleep_range(2 * 1000, 3 * 1000);//msleep(2);
 
+	dtvdemod_dvbs_read_signal_strength(fe, &strength);
 #ifdef DVBS_BLIND_SCAN_DEBUG
 	fld_value[0] = dvbs_rd_byte(0x91a);
 	fld_value[1] = dvbs_rd_byte(0x91b);
@@ -3979,10 +4189,22 @@ static int dtvdemod_dvbs_blind_check_signal(struct dvb_frontend *fe,
 	PR_DVBS("agc1_iq_amp: %d, agc1_iq_power: %d.\n", agc1_iq_amp, agc1_iq_power);
 #endif
 
-	if (blind_scan_new)
-		return dvbs_blind_check_AGC2_bandwidth_new(next_step_khz);
-	else
+	if (blind_scan_new == 0x1) {
+		if (*signal_state == 0 || *signal_state == 1) {
+			asperity = dvbs_blind_check_AGC2_bandwidth_new(next_step_khz,
+					&next_step_khz1, signal_state);
+			if (*signal_state != 0)
+				*next_step_khz = next_step_khz1;
+
+			return asperity;
+		} else if (*signal_state == 2) {
+			return 2;
+		} else {
+			return 0;
+		}
+	} else {
 		return dvbs_blind_check_AGC2_bandwidth_old(next_step_khz);
+	}
 }
 
 static int dtvdemod_dvbs_blind_set_frontend(struct dvb_frontend *fe,
@@ -4013,7 +4235,7 @@ static int dtvdemod_dvbs_blind_set_frontend(struct dvb_frontend *fe,
 	spectr_ana_data.in_bw_center_frc = (spectr_ana_data.flow +  spectr_ana_data.fup) >> 1;
 
 	fe->dtv_property_cache.frequency = spectr_ana_data.in_bw_center_frc * 1000;
-	if (tuner_find_by_name(fe, "rt710")) {
+	if (tuner_find_by_name(fe, "rt710") || tuner_find_by_name(fe, "rt720")) {
 		fe->dtv_property_cache.bandwidth_hz = 45000000;
 		fe->dtv_property_cache.symbol_rate = 45000000;
 	} else {
@@ -4062,8 +4284,231 @@ static int dtvdemod_dvbs_blind_set_frontend(struct dvb_frontend *fe,
 	return ret;
 }
 
-static int dtvdemod_dvbs_read_status(struct dvb_frontend *fe, enum fe_status *status,
-		unsigned int if_freq_khz)
+static unsigned int dvbs_get_bitrate(int sr)
+{
+	unsigned int s2, cr_t = 1, cr_b, modu, modu_ratio = 1;
+
+	s2 = dvbs_rd_byte(0x932) & 0x60;
+	modu = dvbs_rd_byte(0x930) >> 2;
+	if (s2 == 0x40) {//bit5.6 S2
+		switch (modu) {
+		case 0x1://0x1~0xB:QPSK
+			modu_ratio = 2;
+			cr_t = 1;
+			cr_b = 4;
+			break;
+
+		case 0x2:
+			modu_ratio = 2;
+			cr_t = 1;
+			cr_b = 3;
+			break;
+
+		case 0x3:
+			modu_ratio = 2;
+			cr_t = 2;
+			cr_b = 5;
+			break;
+
+		case 0x4:
+			modu_ratio = 2;
+			cr_t = 1;
+			cr_b = 2;
+			break;
+
+		case 0x5:
+			modu_ratio = 2;
+			cr_t = 3;
+			cr_b = 5;
+			break;
+
+		case 0x6:
+			modu_ratio = 2;
+			cr_t = 2;
+			cr_b = 3;
+			break;
+
+		case 0x7:
+			modu_ratio = 2;
+			cr_t = 3;
+			cr_b = 4;
+			break;
+
+		case 0x8:
+			modu_ratio = 2;
+			cr_t = 4;
+			cr_b = 5;
+			break;
+
+		case 0x9:
+			modu_ratio = 2;
+			cr_t = 5;
+			cr_b = 6;
+			break;
+
+		case 0xA:
+			modu_ratio = 2;
+			cr_t = 8;
+			cr_b = 9;
+			break;
+
+		case 0xB:
+			modu_ratio = 2;
+			cr_t = 9;
+			cr_b = 10;
+			break;
+
+		case 0xC://0xC~0x11:8PSK
+			modu_ratio = 3;
+			cr_t = 3;
+			cr_b = 5;
+			break;
+
+		case 0xD:
+			modu_ratio = 3;
+			cr_t = 2;
+			cr_b = 3;
+			break;
+
+		case 0xE:
+			modu_ratio = 3;
+			cr_t = 3;
+			cr_b = 4;
+			break;
+
+		case 0xF:
+			modu_ratio = 3;
+			cr_t = 5;
+			cr_b = 6;
+			break;
+
+		case 0x10:
+			modu_ratio = 3;
+			cr_t = 8;
+			cr_b = 9;
+			break;
+
+		case 0x11:
+			modu_ratio = 3;
+			cr_t = 9;
+			cr_b = 10;
+			break;
+
+		case 0x12://0x12~0x17:APSK_16
+			modu_ratio = 4;
+			cr_t = 2;
+			cr_b = 3;
+			break;
+
+		case 0x13:
+			modu_ratio = 4;
+			cr_t = 3;
+			cr_b = 4;
+			break;
+
+		case 0x14:
+			modu_ratio = 4;
+			cr_t = 4;
+			cr_b = 5;
+			break;
+
+		case 0x15:
+			modu_ratio = 4;
+			cr_t = 5;
+			cr_b = 6;
+			break;
+
+		case 0x16:
+			modu_ratio = 4;
+			cr_t = 8;
+			cr_b = 9;
+			break;
+
+		case 0x17:
+			modu_ratio = 4;
+			cr_t = 9;
+			cr_b = 10;
+			break;
+
+		case 0x18://0x18~0x1C:APSK_32
+			modu_ratio = 5;
+			cr_t = 3;
+			cr_b = 4;
+			break;
+
+		case 0x19:
+			modu_ratio = 5;
+			cr_t = 4;
+			cr_b = 5;
+			break;
+
+		case 0x1A:
+			modu_ratio = 5;
+			cr_t = 5;
+			cr_b = 6;
+			break;
+
+		case 0x1B:
+			modu_ratio = 5;
+			cr_t = 8;
+			cr_b = 9;
+			break;
+
+		case 0x1C:
+			modu_ratio = 5;
+			cr_t = 9;
+			cr_b = 10;
+			break;
+
+		default:
+			return 20000000;//20M
+		};
+	} else {
+		modu_ratio = 2;
+		switch (modu) {
+		case 0x20:
+			cr_t = 1;
+			cr_b = 2;
+			break;
+
+		case 0x21:
+			cr_t = 2;
+			cr_b = 3;
+			break;
+
+		case 0x22:
+			cr_t = 3;
+			cr_b = 4;
+			break;
+
+		case 0x23:
+			cr_t = 5;
+			cr_b = 6;
+			break;
+
+		case 0x24:
+			cr_t = 6;
+			cr_b = 7;
+			break;
+
+		case 0x25:
+			cr_t = 7;
+			cr_b = 8;
+			break;
+
+		default:
+			return 20000000;//20M
+		}
+	}
+
+	PR_DVBS("DVBS%d modu_value=%d, modu=PSK_%d, cr=%d/%d\n",
+		s2 == 0x40 ? 2 : 1, modu, 1 << modu_ratio, cr_t, cr_b);
+
+	return sr * cr_b / cr_t / modu_ratio;
+}
+
+int dtvdemod_dvbs_read_status(struct dvb_frontend *fe, enum fe_status *status,
+		unsigned int if_freq_khz, bool re_tune)
 {
 	int ilock = 0;
 	unsigned char s = 0;
@@ -4073,6 +4518,20 @@ static int dtvdemod_dvbs_read_status(struct dvb_frontend *fe, enum fe_status *st
 	char buf[32] = { 0 };
 	char *polarity_name = NULL;
 	char *band = NULL;
+	unsigned int pkt_err_cnt, br;
+	static unsigned int pkt_err_cnt_last;
+	static unsigned int times, snr[5];
+
+	if (re_tune) {
+		pkt_err_cnt_last = 0;
+		real_para_clear(&devp->real_para);
+		*status = 0;
+		devp->last_status = 0;
+		times = 0;
+		memset(snr, 0, sizeof(unsigned int) * 5);
+
+		return 0;
+	}
 
 	strength = tuner_get_ch_power(fe);
 
@@ -4092,6 +4551,19 @@ static int dtvdemod_dvbs_read_status(struct dvb_frontend *fe, enum fe_status *st
 //			__func__, strength, THRD_TUNER_STRENGTH_DVBS);
 //		return 0;
 //	}
+
+	br = dvbs_get_bitrate(c->symbol_rate);
+	pkt_err_cnt = ((dvbs_rd_byte(0xe61) & 0x7f) << 16) +
+		((dvbs_rd_byte(0xe62) & 0xff) << 8) + (dvbs_rd_byte(0xe63) & 0xff);
+	if (pkt_err_cnt < pkt_err_cnt_last)
+		pkt_err_cnt_last |= 0xff800000;
+	//250ms:errcnt * 10000000000 / (br / 4) >> errcnt * 10 * (4000000000 / br)
+	devp->real_para.ber = (pkt_err_cnt - pkt_err_cnt_last) * 10 * (400000000 / (br / 10));
+	PR_DVBS("sr=%d, br=%d, ber=%d.%d E-8\n", c->symbol_rate, br,
+		devp->real_para.ber / 100, devp->real_para.ber % 100);
+	pkt_err_cnt_last = pkt_err_cnt;
+	snr[times++ % 5] = dvbs_get_quality();
+	devp->real_para.snr = (snr[0] + snr[1] + snr[2] + snr[3] + snr[4]) / 5;
 
 	devp->time_passed = jiffies_to_msecs(jiffies) - devp->time_start;
 	if (devp->time_passed >= 500) {
@@ -4121,6 +4593,18 @@ static int dtvdemod_dvbs_read_status(struct dvb_frontend *fe, enum fe_status *st
 						__func__, offset, c->symbol_rate);
 			}
 		}
+/*
+		// S/S2 ber config.
+		if ((dvbs_rd_byte(0x932) & 0x60) == 0x40) {
+			// S2.
+			if (dvbs_rd_byte(0xe60) != 0x31)
+				dvbs_wr_byte(0xe60, 0x31);
+		} else {
+			// S.
+			if (dvbs_rd_byte(0xe60) != 0x75)
+				dvbs_wr_byte(0xe60, 0x75);
+		}
+*/
 	} else {
 		if (timer_not_enough(devp, D_TIMER_DETECT)) {
 			ilock = 0;
@@ -4181,7 +4665,7 @@ static int dtvdemod_dvbs_tune(struct dvb_frontend *fe, bool re_tune,
 	int ret = 0;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 
-	*delay = HZ / 4;
+	*delay = HZ / 8;
 
 	if (!devp->blind_scan_stop)
 		return ret;
@@ -4191,7 +4675,7 @@ static int dtvdemod_dvbs_tune(struct dvb_frontend *fe, bool re_tune,
 		devp->en_detect = 1;
 		dtvdemod_dvbs_set_frontend(fe);
 		timer_begain(devp, D_TIMER_DETECT);
-		dtvdemod_dvbs_read_status(fe, status, fe->dtv_property_cache.frequency);
+		dtvdemod_dvbs_read_status(fe, status, fe->dtv_property_cache.frequency, re_tune);
 		PR_DVBS("tune finish!\n");
 		return ret;
 	}
@@ -4201,7 +4685,7 @@ static int dtvdemod_dvbs_tune(struct dvb_frontend *fe, bool re_tune,
 		return ret;
 	}
 
-	dtvdemod_dvbs_read_status(fe, status, fe->dtv_property_cache.frequency);
+	dtvdemod_dvbs_read_status(fe, status, fe->dtv_property_cache.frequency, re_tune);
 	dvbs_check_status(NULL);
 
 	return ret;
@@ -4579,6 +5063,7 @@ static bool enter_mode(enum fe_delivery_system delsys)
 	case SYS_DVBS:
 	case SYS_DVBS2:
 		dtvdemod_dvbs2_init();
+		dvbs2_diseqc_init();
 		timer_set_max(devp, D_TIMER_DETECT, devp->timeout_dvbs_ms);
 		PR_DVBS("timeout is %dms\n", devp->timeout_dvbs_ms);
 		break;
@@ -4593,6 +5078,8 @@ static bool enter_mode(enum fe_delivery_system delsys)
 static int leave_mode(enum fe_delivery_system delsys)
 {
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
+	struct dtv_frontend_properties *c = &devp->frontend.dtv_property_cache;
+	struct aml_diseqc *diseqc = &devp->diseqc;
 
 	if (delsys < SYS_ANALOG)
 		PR_INFO("%s:%s\n", __func__, name_fe_delivery_system[delsys]);
@@ -4653,6 +5140,8 @@ static int leave_mode(enum fe_delivery_system delsys)
 		aml_diseqc_isr_en(&devp->diseqc, false);
 		/* disable dvbs mode to avoid hang when switch to other demod */
 		demod_top_write_reg(DEMOD_TOP_REGC, 0x11);
+		aml_diseqc_set_lnb_voltage(diseqc, SEC_VOLTAGE_OFF);
+		c->voltage = SEC_VOLTAGE_OFF;
 		break;
 	default:
 		break;
@@ -5141,7 +5630,7 @@ static void dtvdemod_fw_dwork(struct work_struct *work)
 	ret = dtvdemod_download_firmware(devp);
 
 	if ((ret < 0) && (cnt < 10))
-		schedule_delayed_work(&devp->fw_dwork, 5 * HZ);
+		schedule_delayed_work(&devp->fw_dwork, 3 * HZ);
 	else
 		cancel_delayed_work(&devp->fw_dwork);
 
@@ -5156,13 +5645,13 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 			struct amldtvdemod_device_s, blind_scan_work);
 	struct dvb_frontend *fe = &devp->frontend;
 	struct dtv_frontend_properties *c = NULL;
-	enum fe_status status;
+	enum fe_status status = 0;
 	unsigned int last_locked_freq = 0, last_locked_sr = 0;
-	unsigned int cur_freq = 0, cur_sr = 0;
+	unsigned int cur_freq = 0, cur_sr = 0, cur_iq = dvbs_get_iq_swap();
 	unsigned int freq_min = devp->blind_min_fre;
 	unsigned int freq_max = devp->blind_max_fre;
 	unsigned int freq_step = devp->blind_fre_step;
-	unsigned int freq, srate = 45000000;
+	unsigned int freq = 0, srate = 45000000;
 	unsigned int range[4] = {22, 11, 6, 3};
 	unsigned int fft_frc_range_min = 0;
 	unsigned int fft_frc_range_max = 0;
@@ -5170,10 +5659,13 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 	unsigned int freq_offset = 0;
 	unsigned int range_ini = 0;
 	unsigned int polarity = 0;
+	unsigned int iq_swap_default = dvbs_get_iq_swap();
 	int i = 0, j = 0, k = 0;
-	int asperity = 0, next_step_khz = 0;
+	int asperity = 0, next_step_khz = 0, signal_state = 0, freq_add = 0, freq_add_dly = 0;
+	int scan_time = 1;
+	bool found_tp = false;
+	unsigned int last_step_num = 0, cur_step_num = 0, percent_base = 0;
 
-	status = 0;
 	PR_INFO("a new blind scan thread\n");
 
 	if (unlikely(!fe)) {
@@ -5181,9 +5673,6 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 		return;
 	}
 
-	/* map blind scan fft process to 0% - 50%*/
-	freq_one_percent = (freq_max - freq_min) / 50;
-	PR_INFO("freq_one_percent: %d\n", freq_one_percent);
 	timer_set_max(devp, D_TIMER_DETECT, 600);
 	fe->ops.info.type = FE_QPSK;
 	c = &fe->dtv_property_cache;
@@ -5200,13 +5689,11 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 
 	if (devp->singlecable_param.version) {
 		devp->demod_status.is_singlecable = 1;
+		scan_time = 2;
+		PR_ERR("%s scan_time %d\n", __func__, scan_time);
 		//when blind scan started, reset the voltage for H/V polarization.
-		if (devp->singlecable_param.version == SINGLECABLE_VERSION_1_EN50494)
-			aml_diseqc_set_voltage(fe, (devp->singlecable_param.bank & 0x2) ?
-					SEC_VOLTAGE_18 : SEC_VOLTAGE_13);
-		else if (devp->singlecable_param.version == SINGLECABLE_VERSION_2_EN50607)
-			aml_diseqc_set_voltage(fe, (devp->singlecable_param.committed & 0x2) ?
-					SEC_VOLTAGE_18 : SEC_VOLTAGE_13);
+		if (devp->singlecable_param.version != SINGLECABLE_VERSION_UNKNOWN)
+			aml_diseqc_set_voltage(fe, SEC_VOLTAGE_13);
 		else
 			PR_ERR("%s: invalid unicable ver %d\n", __func__,
 					devp->singlecable_param.version);
@@ -5224,60 +5711,109 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 
 	total_result.tp_num = 0;
 
+	if (blind_scan_new == 0x1 && freq_max == 2150000)
+		freq_max = freq_max + freq_step;
+
+	//map blind scan fft process to 0% - 50%
+	freq_one_percent =
+		scan_time == 2 ? (freq_max - freq_min) / 25 : (freq_max - freq_min) / 50;
+	PR_DVBS("freq_one_percent: %d.\n", freq_one_percent);
+
 	/* 950MHz ~ 2150MHz. */
-	for (freq = freq_min; freq <= freq_max;) {
-		if (devp->blind_scan_stop)
-			break;
-		PR_INFO("------Search From: [%d KHz to %d KHz]-----\n",
-				freq - 20000, freq + freq_step - 20000);
-
-		asperity = dtvdemod_dvbs_blind_check_signal(fe, freq, &next_step_khz);
-
-		PR_INFO("get asperity: %d, next_step_khz %d.\n", asperity, next_step_khz);
-
-		fft_frc_range_min = (freq - 20000) / 1000;
-		fft_frc_range_max = ((freq - 20000) / 1000) + (freq_step / 1000);
-		for (i = 0; i < 4 && asperity; i++) {
+	do {
+		for (freq = freq_min; freq <= freq_max;) {
 			if (devp->blind_scan_stop)
 				break;
-			range_ini = range[i];
-			in_bw_result.tp_num = 0;
-			dtvdemod_dvbs_blind_set_frontend(fe, &in_bw_result,
-				fft_frc_range_min, fft_frc_range_max, range_ini);
+			PR_INFO("------Search From: [%d KHz to %d KHz]-----\n",
+					freq - 20000, freq + freq_step - 20000);
 
-			if (in_bw_result.tp_num != 0)
-				PR_INFO("------In Bw(range_ini %d) Find Tp Num:%d-----\n",
-						range_ini, in_bw_result.tp_num);
+			asperity = dtvdemod_dvbs_blind_check_signal(fe, freq,
+				&next_step_khz, &signal_state);
 
-			for (j = 0; j < in_bw_result.tp_num; j++) {
-				total_result.freq[total_result.tp_num] =
-					in_bw_result.freq[j];
-				total_result.bw[total_result.tp_num] =
-					in_bw_result.bw[j];
-				total_result.tp_num++;
+			PR_INFO("get asperity: %d, next_step_khz %d, signal_state %d.\n",
+				asperity, next_step_khz, signal_state);
+
+			fft_frc_range_min = (freq - 20000) / 1000;
+			fft_frc_range_max = ((freq - 20000) / 1000) + (freq_step / 1000);
+			for (i = 0; i < 4 && asperity; i++) {
+				if (devp->blind_scan_stop)
+					break;
+				range_ini = range[i];
+				in_bw_result.tp_num = 0;
+				dtvdemod_dvbs_blind_set_frontend(fe, &in_bw_result,
+					fft_frc_range_min, fft_frc_range_max, range_ini);
+
+				if (in_bw_result.tp_num != 0)
+					PR_INFO("------In Bw(range_ini %d) Find Tp Num:%d-----\n",
+							range_ini, in_bw_result.tp_num);
+
+				for (j = 0; j < in_bw_result.tp_num; j++) {
+					total_result.freq[total_result.tp_num] =
+						in_bw_result.freq[j];
+					total_result.bw[total_result.tp_num] =
+						in_bw_result.bw[j];
+					total_result.iq_swap[total_result.tp_num] =
+						cur_iq;
+					total_result.tp_num++;
+				}
 			}
-		}
 
-		if (freq < freq_max) {
-			c->frequency = (freq - freq_min) / freq_one_percent;
-			devp->blind_result_frequency = c->frequency;
-			devp->blind_result_symbol_rate = 0;
+			cur_step_num = (freq - freq_min) / freq_one_percent + percent_base;
+			PR_DVBS("last %d cur_step_num %d\n", last_step_num, cur_step_num);
+			if (freq <= freq_max &&
+					cur_step_num > last_step_num &&
+					cur_step_num <= (scan_time == 1 ? 50 : 25)) {
+				last_step_num = cur_step_num;
+				devp->blind_result_frequency = cur_step_num;
+				devp->blind_result_symbol_rate = 0;
 
-			status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
-			PR_INFO("FFT search: blind scan process: [%d%%].\n",
-				fe->dtv_property_cache.frequency);
-			if (c->frequency < 100)
+				status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+				PR_INFO("FFT search: blind scan process: [%d%%].\n",
+						devp->blind_result_frequency);
 				dvb_frontend_add_event(fe, status);
-		}
+			}
 
-		freq = freq + (freq_step - next_step_khz);
-	}
+			if (blind_scan_new == 0x1) {
+				if (asperity == 2 && signal_state == 2) {
+					signal_state = 0;
+					next_step_khz = freq_add;
+				}
+
+				if (signal_state == 1) {
+					freq = freq + freq_step;
+					freq_add_dly = next_step_khz;
+				} else if (signal_state == 2) {
+					freq_add = 40000 + 3000 +
+						(freq_add_dly + next_step_khz) / 2;
+					freq = freq - 20000 + next_step_khz / 2 - freq_add_dly / 2;
+				} else {
+					freq = freq + next_step_khz;
+				}
+			} else {
+				freq = freq + (freq_step - next_step_khz);
+			}
+
+			PR_INFO("[signal_state %d], freq %d, next_step_khz %d",
+					signal_state, freq, next_step_khz);
+			PR_INFO("freq_add %d, freq_add_dly %d.\n", freq_add, freq_add_dly);
+		}
+		PR_ERR("%s scan_time %d\n", __func__, scan_time);
+		if (scan_time == 2) {
+			dvbs_set_iq_swap(iq_swap_default ? 0 : 1);
+			cur_iq = dvbs_get_iq_swap();
+			PR_INFO("%s set dvbs_iq_swap %d.\n", __func__, cur_iq);
+			percent_base = 25;
+		}
+		scan_time--;
+	} while (scan_time && !devp->blind_scan_stop);
+	dvbs_set_iq_swap(iq_swap_default);
 
 	PR_INFO("------TOTAL FIND TP NUM: %d-----\n", total_result.tp_num);
 
 	if (total_result.tp_num > 0 && !devp->blind_scan_stop) {
-		/* map blind scan try lock process */
-		freq_one_percent = 50 / total_result.tp_num;
+		// map blind scan try lock process to 51% ~ 99%
+		last_step_num = 50;
+		freq_one_percent = total_result.tp_num * 50 / 50;
 
 		dvbs_blind_fft_result_handle(&total_result);
 
@@ -5290,21 +5826,27 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 
 			cur_freq = total_result.freq[k] * 1000;
 			cur_sr = total_result.bw[k] * 1000;
+			cur_iq = total_result.iq_swap[k];
 
 			PR_INFO("Try TP: [%d KHz, %d bps].\n",
 					cur_freq, cur_sr);
 
 			if ((abs(last_locked_freq - cur_freq) < 5000) ||
 				(abs(last_locked_freq - cur_freq) < 10000 &&
-				last_locked_sr >= 20000000)) {
+				last_locked_sr >= 20000000) ||
+				((abs(last_locked_sr - cur_sr) <= 5000) &&
+				(abs(last_locked_freq - cur_freq) <= 8000))) {
 				status = FE_TIMEDOUT;
-				PR_INFO("Skip tune: last[%d KHz, %d bps], cur[%d KHz, %d bps].\n",
+				PR_INFO("Skip tune: last[%dKHz, %dbps], cur[%dKHz, %dbps].\n",
 						last_locked_freq, last_locked_sr,
 						cur_freq, cur_sr);
 			} else {
 				c->frequency = cur_freq;
 				c->bandwidth_hz = cur_sr;
 				c->symbol_rate = cur_sr;
+
+				if (devp->demod_status.is_singlecable)
+					dvbs_set_iq_swap(cur_iq);
 
 				//in Unicable blind scan mode, when try lock TP, the actual IF freq
 				//should be moved to the specified user band freq first
@@ -5315,22 +5857,16 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 				timer_begain(devp, D_TIMER_DETECT);
 
 				usleep_range(500000, 510000);
-				dtvdemod_dvbs_read_status(fe, &status, cur_freq);
+				dtvdemod_dvbs_read_status(fe, &status, cur_freq, false);
 			}
 
 			if (status == FE_TIMEDOUT || status == 0) {
-				/*try lock process map to 51% - 99%*/
-				c->frequency = k * freq_one_percent + 50;
-				devp->blind_result_frequency = c->frequency;
-				devp->blind_result_symbol_rate = 0;
-
-				status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
-				PR_INFO("Try lock: blind scan process: [%d%%].\n",
-						c->frequency);
-				if (c->frequency < 100)
-					dvb_frontend_add_event(fe, status);
+				found_tp = false;
 			} else {
 				freq_offset = dvbs_get_freq_offset(&polarity) / 1000;
+
+				//if (devp->demod_status.is_singlecable)
+				//	polarity = polarity ? 0 : 1;
 
 				if (polarity)
 					cur_freq = cur_freq + freq_offset * 1000;
@@ -5346,30 +5882,79 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 				PR_INFO("Skip report: last[%d KHz, %d bps], cur[%d KHz, %d bps].\n",
 						last_locked_freq, last_locked_sr,
 						cur_freq, cur_sr);
+					found_tp = false;
 				} else {
-					c->symbol_rate = cur_sr;
-					c->delivery_system = devp->last_delsys;
-					c->bandwidth_hz = cur_sr;
-					c->frequency = cur_freq;
-
-					last_locked_sr = cur_sr;
-					last_locked_freq = cur_freq;
-
-					devp->blind_result_frequency = cur_freq;
-					devp->blind_result_symbol_rate = cur_sr;
-
-					status = BLINDSCAN_UPDATERESULTFREQ |
-						FE_HAS_LOCK;
-
-					PR_INFO("Get actual TP: [%d KHz, %d bps].\n",
-							cur_freq, cur_sr);
-
-					dvb_frontend_add_event(fe, status);
+					found_tp = true;
 				}
+			}
+
+			if (found_tp) {
+				found_tp = false;
+				c->symbol_rate = cur_sr;
+				c->delivery_system = devp->last_delsys;
+				c->bandwidth_hz = cur_sr;
+				c->frequency = cur_freq;
+
+				if (devp->demod_status.is_singlecable &&
+					!devp->blind_scan_stop) {
+					dtvdemod_dvbs_unicable_change_channel(fe);
+					dtvdemod_dvbs_set_frontend(fe);
+					timer_begain(devp, D_TIMER_DETECT);
+					usleep_range(500000, 510000);
+					dtvdemod_dvbs_read_status(fe, &status,
+						cur_freq, false);
+
+					if (status == FE_TIMEDOUT || status == 0) {
+						status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+						PR_INFO("Skip unlock TP: [%d KHz, %d bps].\n",
+							cur_freq, cur_sr);
+						continue;
+					}
+
+					if (last_locked_sr == cur_sr &&
+						(abs(last_locked_freq - cur_freq) <= 15000)) {
+						PR_INFO("Skip repo TP: l[%d, %d], c[%d, %d].\n",
+							last_locked_freq, last_locked_sr,
+							cur_freq, cur_sr);
+						status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+						continue;
+					}
+				}
+				last_locked_sr = cur_sr;
+				last_locked_freq = cur_freq;
+
+				devp->blind_result_frequency = cur_freq;
+				devp->blind_result_symbol_rate = cur_sr;
+
+				status = BLINDSCAN_UPDATERESULTFREQ |
+					FE_HAS_LOCK;
+
+				PR_INFO("Get actual TP: [%d KHz, %d bps].\n",
+						cur_freq, cur_sr);
+
+				dvb_frontend_add_event(fe, status);
+				if (devp->blind_step == DTVBLIND_SCAN_STEP_LOCK)
+					wait_searching_end(devp, cur_freq);
+			}
+
+			//map trying lock process to 51% - 99%
+			cur_step_num = (k + 1) * 50 / freq_one_percent + 50;
+			PR_DBGL("last_step_num %d cur_step_num %d\n",
+					last_step_num, cur_step_num);
+			if (total_result.tp_num > 1 && cur_step_num < 100 &&
+					cur_step_num > last_step_num) {
+				last_step_num = cur_step_num;
+				devp->blind_result_frequency = cur_step_num;
+				devp->blind_result_symbol_rate = 0;
+
+				status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+				PR_INFO("Try lock: blind scan process: [%d%%].\n",
+						devp->blind_result_frequency);
+				dvb_frontend_add_event(fe, status);
 			}
 		}
 	}
-
+	dvbs_set_iq_swap(iq_swap_default);
 	if (!devp->blind_scan_stop) {
 		c->frequency = 100;
 		devp->blind_result_frequency = 100;
@@ -5377,6 +5962,32 @@ static void dvbs_blind_scan_new_work(struct work_struct *work)
 		status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
 		PR_INFO("%s:force 100%% to upper layer\n", __func__);
 		dvb_frontend_add_event(fe, status);
+		devp->blind_scan_stop = 1;
+		devp->singlecable_param.version = 0;
+	}
+}
+
+static void blind_scan_work(struct work_struct *work)
+{
+	struct amldtvdemod_device_s *devp = container_of(work,
+			struct amldtvdemod_device_s, blind_scan_work);
+
+	if (devp->last_delsys == SYS_UNDEFINED) {
+		PR_ERR("%s: err: delsys not set!\n", __func__);
+		return;
+	}
+
+	switch (devp->last_delsys) {
+	case SYS_DVBS:
+	case SYS_DVBS2:
+		//the 3rd version of the dvbs blind scan algorithm solution
+		if (blind_scan_new == 0x2)
+			dvbs_blind_scan_new_work2(devp);
+		else
+			dvbs_blind_scan_new_work(work);
+		break;
+	default:
+		break;
 	}
 }
 
@@ -5453,6 +6064,8 @@ static int aml_dtvdemod_probe(struct platform_device *pdev)
 	devp->ci_mode = 0;
 	devp->last_qam_mode = QAM_MODE_NUM;
 	devp->last_lock = -1;
+	devp->suspended = false;
+	devp->blind_step = DTVBLIND_SCAN_NORMAL;
 
 	//ary temp:
 	aml_demod_init();
@@ -5468,11 +6081,11 @@ static int aml_dtvdemod_probe(struct platform_device *pdev)
 
 		/* delayed workqueue for dvbt2 fw downloading */
 		INIT_DELAYED_WORK(&devp->fw_dwork, dtvdemod_fw_dwork);
-		schedule_delayed_work(&devp->fw_dwork, 10 * HZ);
+		schedule_delayed_work(&devp->fw_dwork, 5 * HZ);
 
-		/* workqueue for dvbs blind scan process */
+		/* workqueue for blind scan process */
 		//INIT_WORK(&devp->blind_scan_work, dvbs_blind_scan_work);
-		INIT_WORK(&devp->blind_scan_work, dvbs_blind_scan_new_work);
+		INIT_WORK(&devp->blind_scan_work, blind_scan_work);
 	}
 
 	PR_INFO("[amldtvdemod.] : version: %s (%s),T2 fw version: %s, probe ok.\n",
@@ -5875,9 +6488,13 @@ static int aml_dtvdm_init(struct dvb_frontend *fe)
 
 	mutex_lock(&devp->lock);
 
-	devp->last_delsys = SYS_UNDEFINED;
+	if (devp->suspended) {
+		devp->suspended = false;
+		devp->last_delsys = SYS_UNDEFINED;
+		fe->ops.info.type = 0xFF; /* undefined */
 
-	PR_INFO("%s OK.\n", __func__);
+		PR_INFO("%s OK.\n", __func__);
+	}
 
 	mutex_unlock(&devp->lock);
 
@@ -5891,15 +6508,19 @@ static int aml_dtvdm_sleep(struct dvb_frontend *fe)
 
 	mutex_lock(&devp->lock);
 
-	delsys = devp->last_delsys;
+	if (!devp->suspended) {
+		delsys = devp->last_delsys;
 
-	if (get_dtvpll_init_flag()) {
-		PR_INFO("%s\n", __func__);
-		if (delsys != SYS_UNDEFINED)
-			delsys_exit(delsys, SYS_UNDEFINED);
+		if (get_dtvpll_init_flag()) {
+			PR_INFO("%s\n", __func__);
+			if (delsys != SYS_UNDEFINED)
+				delsys_exit(delsys, SYS_UNDEFINED);
+		}
+
+		devp->suspended = true;
+
+		PR_INFO("%s OK.\n", __func__);
 	}
-
-	PR_INFO("%s OK.\n", __func__);
 
 	mutex_unlock(&devp->lock);
 
@@ -6136,7 +6757,7 @@ static int aml_dtvdm_read_status(struct dvb_frontend *fe,
 		break;
 
 	case SYS_ISDBT:
-		ret = dvbt_isdbt_read_status(fe, status);
+		*status = devp->last_status;
 		break;
 
 	case SYS_ATSC:
@@ -6161,7 +6782,7 @@ static int aml_dtvdm_read_status(struct dvb_frontend *fe,
 	return ret;
 }
 
-static int aml_dtvdm_read_ber(struct dvb_frontend *fe, u32 *ber)
+int aml_dtvdm_read_ber(struct dvb_frontend *fe, u32 *ber)
 {
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
 	enum fe_delivery_system delsys = devp->last_delsys;
@@ -6247,8 +6868,11 @@ static int aml_dtvdm_read_signal_strength(struct dvb_frontend *fe,
 		break;
 
 	case SYS_DVBT:
-	case SYS_DVBT2:
 		ret = gxtv_demod_dvbt_read_signal_strength(fe, (s16 *)strength);
+		break;
+
+	case SYS_DVBT2:
+		ret = dtvdemod_dvbt2_read_signal_strength(fe, (s16 *)strength);
 		break;
 
 	case SYS_ISDBT:
@@ -6533,6 +7157,10 @@ static int aml_dtvdm_set_property(struct dvb_frontend *fe,
 		return -ECANCELED;
 	}
 
+	/* if suspended, delsys will be recovered in aml_dtvdm_init */
+	if (tvp->cmd == DTV_DELIVERY_SYSTEM && devp->suspended)
+		devp->suspended = false;
+
 	switch (tvp->cmd) {
 	case DTV_DELIVERY_SYSTEM:
 		delsys = tvp->u.data;
@@ -6590,19 +7218,31 @@ static int aml_dtvdm_set_property(struct dvb_frontend *fe,
 			PR_INFO("blind_scan already started\n");
 			break;
 		}
-		PR_INFO("DTV_START_BLIND_SCAN\n");
+		PR_INFO("DTV_START_BLIND_SCAN blind_scan_new %d\n", blind_scan_new);
 		devp->blind_scan_stop = 0;
+		//if (devp->singlecable_param.version)
+		//	blind_scan_new = 0x1;
+
 		schedule_work(&devp->blind_scan_work);
 		PR_INFO("schedule workqueue for blind scan, return\n");
 		break;
 
 	case DTV_CANCEL_BLIND_SCAN:
 		devp->blind_scan_stop = 1;
+		devp->singlecable_param.version = 0;
 		PR_INFO("DTV_CANCEL_BLIND_SCAN\n");
 		/* Normally, need to call cancel_work_sync()
 		 * wait to workqueue exit,
 		 * but this will cause a deadlock.
 		 */
+		break;
+	case DTV_BLIND_SCAN_STEP_NEXT:
+		if (devp->blind_step == DTVBLIND_SCAN_STEP_LOCK) {
+			PR_INFO("blind_scan already is step lock\n");
+			break;
+		}
+		devp->blind_step = DTVBLIND_SCAN_STEP_LOCK;
+		PR_INFO("blind_scan step lock\n");
 		break;
 	case DTV_SINGLE_CABLE_VER:
 		/* not singlecable: 0, 1.0X - 1(EN50494), 2.0X - 2(EN50607) */
@@ -6643,10 +7283,12 @@ static int aml_dtvdm_get_property(struct dvb_frontend *fe,
 	unsigned char modulation = 0xFF;
 	unsigned char cr = 0xFF;
 	struct amldtvdemod_device_s *devp = (struct amldtvdemod_device_s *)fe->demodulator_priv;
+	struct isdbt_tmcc_info tmcc_info;
 
 	mutex_lock(&devp->lock);
 
-	if (is_not_active(fe)) {
+	if (is_not_active(fe) && tvp->cmd != DTV_TS_INPUT &&
+		tvp->cmd != DTV_ENUM_DELSYS) {
 		mutex_unlock(&devp->lock);
 
 		return -ECANCELED;
@@ -6654,8 +7296,6 @@ static int aml_dtvdm_get_property(struct dvb_frontend *fe,
 
 	switch (tvp->cmd) {
 	case DTV_DELIVERY_SYSTEM:
-		if (!devp->demod_thread)
-			break;
 		tvp->u.data = devp->last_delsys;
 		if (devp->last_delsys == SYS_DVBS || devp->last_delsys == SYS_DVBS2) {
 			v = dvbs_rd_byte(0x932) & 0x60;//bit5.6
@@ -6761,9 +7401,6 @@ static int aml_dtvdm_get_property(struct dvb_frontend *fe,
 		break;
 
 	case DTV_DVBT2_PLP_ID:
-		if (!devp->demod_thread)
-			break;
-
 		/* plp nums & ids */
 		tvp->u.buffer.reserved1[0] = devp->real_para.plp_num;
 		if (tvp->u.buffer.reserved2 && devp->real_para.plp_num > 0) {
@@ -6784,9 +7421,6 @@ static int aml_dtvdm_get_property(struct dvb_frontend *fe,
 		break;
 
 	case DTV_STAT_CNR:
-		if (!devp->demod_thread)
-			break;
-
 		if (devp->last_delsys == SYS_DVBS || devp->last_delsys == SYS_DVBS2)
 			tvp->reserved[0] = dvbs_rd_byte(0xd12) / 10;
 
@@ -6796,6 +7430,16 @@ static int aml_dtvdm_get_property(struct dvb_frontend *fe,
 
 	case DTV_TS_INPUT:
 		tvp->u.data = 2; // tsin2.
+		break;
+
+	case DTV_ISDBT_PARTIAL_RECEPTION:
+		if (devp->last_delsys == SYS_ISDBT && devp->last_status == 0x1F) {
+			isdbt_get_tmcc_info(&tmcc_info);
+
+			tvp->u.buffer.reserved1[0] = tmcc_info.system_id;
+			tvp->u.buffer.reserved1[1] = tmcc_info.ews_flag;
+			tvp->u.buffer.reserved1[2] = tmcc_info.current_info.is_partial;
+		}
 		break;
 
 	default:
@@ -6853,6 +7497,7 @@ struct dvb_frontend *aml_dtvdm_attach(const struct demod_config *config)
 
 	fe = &devp->frontend;
 	devp->frontend.demodulator_priv = devp;
+	devp->frontend.ops.info.type = 0xFF;
 	devp->last_delsys = SYS_UNDEFINED;
 
 	switch (ic_version) {

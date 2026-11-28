@@ -848,7 +848,7 @@ void dvbt2_init(struct dvb_frontend *fe)
 		PR_INFO("set r842 dvbt2 config\n");
 		dvbt_t2_wrb(0x821, 0x70);
 		dvbt_t2_wrb(0x824, 0xa0);
-		dvbt_t2_wrb(0x825, 0x10);
+		dvbt_t2_wrb(0x825, 0x11);
 		dvbt_t2_wrb(0x827, 0x50);
 	} else {
 		PR_INFO("set default dvbt2 config\n");
@@ -1050,6 +1050,11 @@ unsigned int write_riscv_ram(void)
 	unsigned int ret = 0;
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
 
+	if (devp->fw_buf[0] == 0x0 && devp->fw_buf[1] == 0x0) {
+		PR_ERR("fw is not loaded yet\n");
+		return 2;
+	}
+
 	demod_top_write_reg(DEMOD_TOP_CFG_REG_4, 0xa0);
 
 	for (ck0 = 0; ck0 < (10240 + 1024) * 4; ck0 += 4) {
@@ -1164,8 +1169,10 @@ void dvbt2_riscv_init(struct amldtvdemod_device_s *devp, struct dvb_frontend *fe
 
 	demod_top_write_reg(DEMOD_TOP_CFG_REG_4, 0x97);
 	riscv_ctl_write_reg(0x30, 0);
+
+	/* close ddr clock and delay 8ms them open to fix t2 unlock issue. */
 	dtvdemod_ddr_reg_write(0x148, dtvdemod_ddr_reg_read(0x148) & 0xefffffff);
-	usleep_range(5000, 6000);
+	usleep_range(8000, 9000);
 	dtvdemod_ddr_reg_write(0x148, dtvdemod_ddr_reg_read(0x148) | 0x10000000);
 
 	if (demod_is_t5d_cpu(devp))

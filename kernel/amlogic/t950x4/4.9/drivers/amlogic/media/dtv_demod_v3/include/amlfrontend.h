@@ -66,6 +66,24 @@
 /*  V1.1.71  fix dvbt2 ddr abnormal access */
 /*  V1.1.72  add tps cell id info and dmc notifier test */
 /*  V1.1.73  fix s ber and adc fga gain and atsc ch if */
+/*  V1.1.74  rebuild isdbt to improve signal locking performance */
+/*  V1.1.75  fix diseqc init state and add isdbt tmcc */
+/*  V1.1.76  fix dvbc low sr and 16/32qam unlock */
+/*  V1.1.77  optimize 8VSB CN to 15dB */
+/*  V1.1.78  fix ATSC-T agc_target and lock signal timeout on r842 */
+/*  V1.1.79  revert optimize 8VSB CN to 15dB */
+/*  V1.1.80  fix diseqc 22k on and off after tune */
+/*  V1.1.81  remove S/S2 ber config */
+/*  V1.1.82  fix T5D/T3 switch to T2 unlock */
+/*  V1.1.83  fix dvb-s unicable blind scan failed */
+/*  V1.1.84  optimize 8VSB CN */
+/*  V1.1.85  optimize rt720 dvbs signal strength only for amz */
+/*  V1.1.86  fix significant fluctuations of dvbs snr */
+/*  V1.1.96  fix dvbs blind scan new miss 2150M */
+/*  V1.1.117.1  fix r842 dvbt/t2 LTE interferer test fail */
+/*  V1.1.141 fix init and sleep flow and state */
+/*  V1.1.145 fix suspend/init flow */
+/*  V1.1.150 fix dvbs auto sr config(cause unlock) */
 /****************************************************/
 /****************************************************************/
 /*               AMLDTVDEMOD_VER  Description:                  */
@@ -82,9 +100,9 @@
 /*->The last four digits indicate the release time              */
 /****************************************************************/
 #define KERNEL_4_9_EN		1
-#define AMLDTVDEMOD_VER "V1.1.73"
-#define DTVDEMOD_VER	"2022/12/28: fix s ber and adc fga gain and atsc ch if"
-#define AMLDTVDEMOD_T2_FW_VER "V1551.20220524"
+#define AMLDTVDEMOD_VER "V1.1.150.1"
+#define DTVDEMOD_VER	"2025/04/23: fix dvbt/t2 performance test failed"
+#define AMLDTVDEMOD_T2_FW_VER "V1542.20250421"
 #define DEMOD_DEVICE_NAME  "dtvdemod"
 
 #define THRD_TUNER_STRENGTH_ATSC (-87)
@@ -94,6 +112,7 @@
 #define THRD_TUNER_STRENGTH_DVBS (-79)
 #define THRD_TUNER_STRENGTH_DTMB (-100)
 #define THRD_TUNER_STRENGTH_DVBC (-87)
+#define THRD_TUNER_STRENGTH_ISDBT (-90)
 
 #define TIMEOUT_ATSC		3000
 #define TIMEOUT_ATSC_STD	1500
@@ -102,6 +121,7 @@
 #define TIMEOUT_DVBC		3000
 #define TIMEOUT_DVBT2		5000
 #define TIMEOUT_DDR_LEAVE   50
+#define TIMEOUT_ISDBT		3000
 
 enum DEMOD_TUNER_IF {
 	DEMOD_4M_IF = 4000,
@@ -227,6 +247,8 @@ struct aml_demod_para_real {
 	u32_t plp_num;
 	u32_t fef_info;
 	u32_t tps_cell_id;
+	u32_t ber;
+	int strength;
 };
 
 #define CAP_NAME_LEN	100
@@ -246,6 +268,12 @@ enum ddemod_timer_s {
 	D_TIMER_SET,
 	D_TIMER_DBG1,
 	D_TIMER_DBG2,
+};
+
+enum dtvblind_scan_step {
+	DTVBLIND_SCAN_NORMAL,
+	DTVBLIND_SCAN_STEP_LOCK,	 //step search on
+	DTVBLIND_SCAN_LOCKED_SEARCH, //Wait until the upper search is over
 };
 
 struct amldtvdemod_device_s {
@@ -365,6 +393,7 @@ struct amldtvdemod_device_s {
 	unsigned int blind_same_frec;
 	u32 blind_result_frequency;
 	u32 blind_result_symbol_rate;
+	enum dtvblind_scan_step blind_step;
 #ifdef CONFIG_AMLOGIC_DVB_COMPAT
 	struct dvbsx_singlecable_parameters singlecable_param;
 #endif
@@ -387,6 +416,7 @@ struct amldtvdemod_device_s {
 	struct timer_t gtimer[4];
 
 	bool inited;
+	bool suspended;
 };
 
 /*int M6_Demod_Dtmb_Init(struct aml_fe_dev *dev);*/
@@ -530,4 +560,6 @@ u32 dvbc_get_snr(void);
 u32 dvbc_get_per(void);
 unsigned int demod_is_t5d_cpu(struct amldtvdemod_device_s *devp);
 int dtmb_information(struct seq_file *seq);
+int aml_dtvdm_read_ber(struct dvb_frontend *fe, u32 *ber);
+int dtvdemod_dvbs_unicable_change_channel(struct dvb_frontend *fe);
 #endif

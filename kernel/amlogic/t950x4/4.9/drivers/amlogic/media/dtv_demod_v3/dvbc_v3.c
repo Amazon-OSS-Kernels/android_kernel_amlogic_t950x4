@@ -444,7 +444,8 @@ void dvbc_reg_initial(struct aml_demod_sta *demod_sta, struct dvb_frontend *fe)
 		if (tuner_find_by_name(fe, "r842") ||
 			tuner_find_by_name(fe, "r836") ||
 			tuner_find_by_name(fe, "r850")) {
-			if (devp->atsc_mode == QAM_64 || devp->atsc_mode == QAM_256)
+			if (devp->atsc_mode == QAM_64 || devp->atsc_mode == QAM_256 ||
+				devp->atsc_mode == QAM_AUTO)
 				qam_write_reg(0x25,
 					(qam_read_reg(0x25) & 0xFFFFFFF0) | j83b_agc_target);
 			else

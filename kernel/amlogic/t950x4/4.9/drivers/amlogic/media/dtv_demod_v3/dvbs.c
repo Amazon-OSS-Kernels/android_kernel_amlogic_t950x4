@@ -14,13 +14,107 @@
  * more details.
  *
  */
+#include <linux/math64.h>
 
 #include "demod_func.h"
 #include "dvbs.h"
+#include "dvbs_singlecable.h"
 
-static unsigned int dvbs_iq_swap;
+static unsigned char dvbs_iq_swap;
 MODULE_PARM_DESC(dvbs_iq_swap, "\n\t\t dvbs IQ swap");
-module_param(dvbs_iq_swap, int, 0644);
+module_param(dvbs_iq_swap, byte, 0644);
+
+static unsigned char dvbs_agc_target = 0x50;
+MODULE_PARM_DESC(dvbs_agc_target, "\n\t\t dvbs agc target");
+module_param(dvbs_agc_target, byte, 0644);
+
+static unsigned int blind_search_agc2bandwidth = BLIND_SEARCH_AGC2BANDWIDTH_60;
+MODULE_PARM_DESC(blind_search_agc2bandwidth, "\n\t\tblind_search_agc2bandwidth");
+module_param(blind_search_agc2bandwidth, int, 0644);
+
+static unsigned int blind_search_bw_min = BLIND_SEARCH_BW_MIN;
+MODULE_PARM_DESC(blind_search_bw_min, "\n\t\tblind_search_bw_min");
+module_param(blind_search_bw_min, int, 0644);
+
+static unsigned int blind_search_pow_th = BLIND_SEARCH_POW_TH2;
+MODULE_PARM_DESC(blind_search_pow_th, "\n\t\tblind_search_pow_th");
+module_param(blind_search_pow_th, int, 0644);
+
+static unsigned char dvbs_blind_spectrum_invert;
+module_param(dvbs_blind_spectrum_invert, byte, 0644);
+MODULE_PARM_DESC(dvbs_blind_spectrum_invert, "\n\t\t dvbs_blind_spectrum_invert");
+
+static unsigned int freq_offset = 5000;
+module_param(freq_offset, int, 0644);
+MODULE_PARM_DESC(freq_offset, "\n\t\t freq_offset");
+
+static unsigned char MAX_DLY_CNT = 100;
+module_param(MAX_DLY_CNT, byte, 0644);
+MODULE_PARM_DESC(MAX_DLY_CNT, "\n\t\t MAX_DLY_CNT");
+
+static unsigned char MAX_DLY_CNT1 = 5;
+module_param(MAX_DLY_CNT1, byte, 0644);
+MODULE_PARM_DESC(MAX_DLY_CNT1, "\n\t\t MAX_DLY_CNT1");
+
+static unsigned char WAITING_TIME = 10; //ms
+module_param(WAITING_TIME, byte, 0644);
+MODULE_PARM_DESC(WAITING_TIME, "\n\t\t WAITING_TIME ms");
+
+MODULE_PARM_DESC(blind_sr_offset, "\n\t\t blind_sr_offset");
+static unsigned int blind_sr_offset = 23000;
+module_param(blind_sr_offset, int, 0644);
+
+static unsigned char BLIND_SEARCH_AGC2BANDWIDTH_DVBS;
+module_param(BLIND_SEARCH_AGC2BANDWIDTH_DVBS, byte, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_AGC2BANDWIDTH_DVBS, "\n\t\tBLIND_SEARCH_AGC2BANDWIDTH_DVBS");
+
+static unsigned int blind_min_freq;
+module_param(blind_min_freq, int, 0644);
+MODULE_PARM_DESC(blind_min_freq, "\n\t\t blind_min_freq");
+
+static unsigned int BLIND_SEARCH_SR_TH_DVBS = 30000;
+module_param(BLIND_SEARCH_SR_TH_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_SR_TH_DVBS, "\n\t\t BLIND_SEARCH_SR_TH_DVBS");
+
+static unsigned int BLIND_SR_UP_DVBS = 20000;
+module_param(BLIND_SR_UP_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SR_UP_DVBS, "\n\t\t BLIND_SR_UP_DVBS");
+
+static unsigned int BLIND_SR_LOW_DVBS = 20000;
+module_param(BLIND_SR_LOW_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SR_LOW_DVBS, "\n\t\t BLIND_SR_LOW_DVBS");
+
+static unsigned int BLIND_SR_RT_UP_DVBS = 2; //x0.2 = /5
+module_param(BLIND_SR_RT_UP_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SR_RT_UP_DVBS, "\n\t\t BLIND_SR_RT_UP_DVBS");
+
+static unsigned int BLIND_SR_RT_LOW_DVBS = 1;
+module_param(BLIND_SR_RT_LOW_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SR_RT_LOW_DVBS, "\n\t\t BLIND_SR_RT_LOW_DVBS");
+
+static unsigned int BLIND_SEARCH_TIM_DVBS = 250;
+module_param(BLIND_SEARCH_TIM_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_TIM_DVBS, "\n\t\t BLIND_SEARCH_TIM_DVBS");
+
+static unsigned int BLIND_SEARCH_TIM1_DVBS = 10;
+module_param(BLIND_SEARCH_TIM1_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_TIM1_DVBS, "\n\t\t BLIND_SEARCH_TIM1_DVBS");
+
+static unsigned int BLIND_SEARCH_TIM2_DVBS = 80;
+module_param(BLIND_SEARCH_TIM2_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_TIM2_DVBS, "\n\t\t BLIND_SEARCH_TIM2_DVBS");
+
+static unsigned int BLIND_SEARCH_BW_MIN_DVBS = 7;
+module_param(BLIND_SEARCH_BW_MIN_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_SEARCH_BW_MIN_DVBS, "\n\t\t BLIND_SEARCH_BW_MIN_DVBS");
+
+static unsigned int BLIND_CENT_BW_DVBS = 4;
+module_param(BLIND_CENT_BW_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_CENT_BW_DVBS, "");
+
+static unsigned int BLIND_CENT_TH_DVBS = 15; //x1.5=15/10
+module_param(BLIND_CENT_TH_DVBS, int, 0644);
+MODULE_PARM_DESC(BLIND_CENT_TH_DVBS, "");
 
 static struct stchip_register_t l2a_def_val_local[] = {
 	{0x200,    0x8c},/* REG_RL2A_DVBSX_FSK_FSKTFC2 */
@@ -81,7 +175,7 @@ static struct stchip_register_t l2a_def_val_local[] = {
 	{0x237,    0x80},/* REG_RL2A_DVBSX_FSK_FSKRCFG */
 	/*{0x300,    0x00},*//* REG_RL2A_DVBSX_DISEQC_DISIRQCFG */
 	/*{0x301,    0x00},*//* REG_RL2A_DVBSX_DISEQC_DISIRQSTAT */
-	/*{0x302,    0x00},*//* REG_RL2A_DVBSX_DISEQC_DISTXCFG */
+	{0x302,    0x02},/* REG_RL2A_DVBSX_DISEQC_DISTXCFG */
 	/*{0x303,    0x20},*//* REG_RL2A_DVBSX_DISEQC_DISTXSTATUS */
 	/*{0x304,    0x00},*//* REG_RL2A_DVBSX_DISEQC_DISTXBYTES */
 	/*{0x305,    0x00},*//* REG_RL2A_DVBSX_DISEQC_DISTXFIFO */
@@ -1233,6 +1327,8 @@ static struct fe_lla_lookup_t fe_l2a_s2_cn_lookup = {
 void demod_init_local(unsigned int symb_rate_kbs, unsigned int is_blind_scan)
 {
 	unsigned int reg = 0;
+	unsigned char data = 0;
+	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
 
 	do {
 		if (l2a_def_val_local[reg].addr == 0xffff)
@@ -1242,10 +1338,25 @@ void demod_init_local(unsigned int symb_rate_kbs, unsigned int is_blind_scan)
 		if (symb_rate_kbs < (SR_LOW_THRD / 1000) && !is_blind_scan &&
 			l2a_def_val_local[reg].addr == 0x9b0) {
 			dvbs_wr_byte(0x9b0, 0x6);
-		} else if (is_blind_scan && l2a_def_val_local[reg].addr == AUTOSR_REG) {
-			dvbs_wr_byte(AUTOSR_REG, AUTOSR_OFF);
+		} else if (l2a_def_val_local[reg].addr == AUTOSR_REG) {
+			if (is_blind_scan && blind_scan_new != 0x2)
+				dvbs_wr_byte(AUTOSR_REG, AUTOSR_OFF);
+			else
+				dvbs_wr_byte(0x922, l2a_def_val_local[reg].value);
 		} else if (l2a_def_val_local[reg].addr == 0xe60) {
 			dvbs_wr_byte(0xe60, 0x75);
+		} else if (l2a_def_val_local[reg].addr == DVBS_REG_DISTXCFG) {
+			if (!devp->diseqc.tone_on)
+				data = l2a_def_val_local[reg].value | 0x2;
+			else
+				data = l2a_def_val_local[reg].value & (~0x3);
+
+			if (devp->diseqc.lnbc.is_internal_tone)
+				data = data | 0x8;
+
+			dvbs_wr_byte(DVBS_REG_DISTXCFG, data);
+		} else if (l2a_def_val_local[reg].addr == 0x913) {
+			dvbs_wr_byte(0x913, dvbs_agc_target);
 		} else {
 			dvbs_wr_byte(l2a_def_val_local[reg].addr,
 					l2a_def_val_local[reg].value);
@@ -1256,10 +1367,15 @@ void demod_init_local(unsigned int symb_rate_kbs, unsigned int is_blind_scan)
 
 void dvbs2_reg_initial(unsigned int symb_rate_kbs, unsigned int is_blind_scan)
 {
-	unsigned int tmp = 0;
+	unsigned int tmp = 0, decimal = 0;
+	int tmp1 = 0, integer = 0;
 
-	/* BW/(1+ROLLOFF)=SYMBOLRATE */
-	tmp = symb_rate_kbs * ((ALIGN_24 + ADC_CLK_135M / 2) / ADC_CLK_135M);
+	if (is_blind_scan && blind_scan_new == 0x2)
+		//tmp = (unsigned long long)symb_rate_kbs * ALIGN_24 / ADC_CLK_135M;
+		tmp = div_u64((unsigned long long)symb_rate_kbs * ALIGN_24, ADC_CLK_135M);
+	else
+		/* BW/(1+ROLLOFF)=SYMBOLRATE */
+		tmp = symb_rate_kbs * ((ALIGN_24 + ADC_CLK_135M / 2) / ADC_CLK_135M);
 
 	dvbs_wr_byte(0x9fc, (tmp >> 16) & 0xff);
 	dvbs_wr_byte(0x9fd, (tmp >> 8) & 0xff);
@@ -1272,10 +1388,29 @@ void dvbs2_reg_initial(unsigned int symb_rate_kbs, unsigned int is_blind_scan)
 	PR_DVBS("reg initial is_blind_scan:%d\n", is_blind_scan);
 	demod_init_local(symb_rate_kbs, is_blind_scan);
 
+	if (is_blind_scan && blind_scan_new == 0x2) {
+		PR_DVBS("symbol rate %d KS/s-----tmp: %#x\n", symb_rate_kbs, tmp);
+		tmp = 0;
+		dvbs_wr_byte(0x9c3, (tmp >> 16) & 0xff);
+		dvbs_wr_byte(0x9c4, (tmp >> 8) & 0xff);
+		dvbs_wr_byte(0x9c5, tmp & 0xff);
+
+		tmp1 = (dvbs_rd_byte(0x9cf) << 16) + (dvbs_rd_byte(0x9d0) << 8)
+				+ dvbs_rd_byte(0x9d1);
+		if (tmp1 > (1 << 23) - 1)
+			tmp1 = tmp1 - (1 << 24);
+		float_division((long long)tmp1 * 135000, 16777216,
+				&integer, &decimal);
+		PR_DVBS("init carri offset = %d.%d\n", integer, decimal);
+	}
+
 	dvbs_wr_byte(0x110, 0x00);
 	dvbs_wr_byte(0x111, 0x00);
 	dvbs_wr_byte(0x130, 0x00);
 	dvbs_wr_byte(0x120, 0x04);
+
+	if (is_blind_scan && blind_scan_new == 0x2)
+		dvbs_wr_byte(0x924, 0x00);
 }
 
 unsigned int dvbs2_diseqc_irq_check(void)
@@ -1412,8 +1547,14 @@ void dvbs2_diseqc_recv_en(bool onoff)
 void dvbs2_diseqc_continuous_tone(bool onoff)
 {
 	unsigned char val = 0;
+	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
 
 	val = dvbs_rd_byte(DVBS_REG_DISTXCFG) & 0xfc;
+
+	/* DiSEqC transmission configuration 2:DiSEqC 2/3 */
+	if (devp && devp->diseqc.lnbc.is_internal_tone)
+		val |= 0x8;
+
 	if (onoff) {
 		dvbs_wr_byte(DVBS_REG_DISTXCFG, val);
 	} else {
@@ -1547,12 +1688,12 @@ unsigned int dvbs_get_quality(void)
 	if (fld_value[0]) {
 		if (lookup->size) {
 			regval = 0;
-			for (i = 0; i < 8; i++) {
+			for (i = 0; i < 200; i++) {
 				fld_value[0] = dvbs_rd_byte(noisefield1) & 0xff;
 				fld_value[1] = dvbs_rd_byte(noisefield0) & 0xff;
 				regval += (fld_value[0] << 8) + fld_value[1];
 			}
-			regval /= 8;
+			regval /= 200;
 			imin = 0;
 			imax = lookup->size - 1;
 			if ((lookup->table[imin].regval <= regval &&
@@ -1597,12 +1738,15 @@ unsigned int dvbs_get_freq_offset(unsigned int *polarity)
 		carrier_offset += 1;
 	}
 
+	if (dvbs_iq_swap)
+		*polarity = (*polarity) ? 0 : 1;
+
 	/* fre offset = carrier_offset * Fs(adc) / 2^24 */
 	freq_offset = carrier_offset * (ADC_CLK_135M / 1000); //ADC_CLK_135M
 	freq_offset = (freq_offset + ALIGN_24 / 2000) / (ALIGN_24 / 1000);
 
-	PR_DVBS("%s: polarity %d, carrier_offset 0x%x, freq_offset %dKHz.\n",
-		__func__, *polarity, carrier_offset, freq_offset);
+	PR_DVBS("%s: iq_swap %d, polarity %d, carrier_offset 0x%x, freq_offset %dKHz.\n",
+		__func__, dvbs_iq_swap, *polarity, carrier_offset, freq_offset);
 
 	return freq_offset;
 }
@@ -1673,6 +1817,34 @@ int dvbs_get_signal_strength_off(void)
 
 	for (i = 1; i < sizeof(s_aStrengthVal); i++) {
 		if (val >= s_aStrengthVal[i])
+			break;
+	}
+
+	PR_DVBS("average value level val=0x%x\n", val);
+
+	return -i;
+}
+
+static unsigned char s_aStrengthVal_rt720[] = {
+	0xff,
+	0xcb, 0xc8, 0xc5, 0xc2, 0xbe,
+	0xb9, 0xb6, 0xb4, 0xb1, 0xaf,
+	0xad, 0xab, 0xa9, 0xa7, 0xa5,
+	0xa4, 0xa2, 0xa0, 0x9d, 0x9b,
+	0x99, 0x96, 0x93, 0x90, 0x8d
+};
+
+int dvbs_get_signal_strength_off_rt720(void)
+{
+	int i;
+	unsigned int val = 0;
+
+	for (i = 0; i < SIGNAL_STRENGTH_READ_TIMES; i++)
+		val += dvbs_rd_byte(0x91a);
+	val /= SIGNAL_STRENGTH_READ_TIMES;
+
+	for (i = 1; i < sizeof(s_aStrengthVal_rt720); i++) {
+		if (val >= s_aStrengthVal_rt720[i])
 			break;
 	}
 
@@ -1842,30 +2014,6 @@ void dvbs_fft_reg_term(unsigned int reg_val[60])
 	dvbs_write_bits(0x8a1, 0, 4, 2);
 }
 
-void fe_l2a_set_symbol_rate(unsigned int symb_rate)
-{
-	unsigned int tmp = 0;
-
-	tmp = (symb_rate / 1000) * (1 << 15);
-	tmp = tmp / ADC_CLK_135M;
-	tmp = tmp * (1 << 9);
-	PR_DVBS("1 tmp: %d, symb_rate: %d.\n", tmp, symb_rate);
-
-	//tmp = symb_rate / 1000 * ((ALIGN_24 + ADC_CLK_135M / 2) / ADC_CLK_135M);
-	//PR_DVBS("2 tmp: %d, symb_rate: %d.\n", tmp, symb_rate);
-
-	dvbs_wr_byte(0x9f0, (tmp >> 16) & 0xff);
-	dvbs_wr_byte(0x9f1, (tmp >> 8) & 0xff);
-	dvbs_wr_byte(0x9f2, tmp & 0xff);
-
-	// read back from register for checking
-	//tmp = ((dvbs_rd_byte(0x9f0) & 0xff) << 16);
-	//tmp = tmp | ((dvbs_rd_byte(0x9f1) & 0xff) << 8);
-	//tmp = tmp | (dvbs_rd_byte(0x9f2) & 0xff);
-
-	//PR_DVBS("3 tmp: %d, symb_rate: %d.\n", tmp, symb_rate);
-}
-
 void dvbs_blind_fft_work(struct fft_threadcontrols *spectr_ana_data,
 	int frq, struct fft_search_result *search_result)
 {
@@ -1887,7 +2035,7 @@ void dvbs_blind_fft_work(struct fft_threadcontrols *spectr_ana_data,
 	dvbs_wr_byte(0x9c5, (char)frc_demod_set);
 
 	// Set bandwidth
-	fe_l2a_set_symbol_rate(2 * spectr_ana_data->range * 1000000);
+	fe_l2a_set_symbol_rate(NULL, 2 * spectr_ana_data->range * 1000000);
 
 	// start acquisition
 	dvbs_write_bits(0x8c0, 0x1, 1, 1);
@@ -1948,6 +2096,7 @@ void dvbs_blind_fft_result_handle(struct fft_total_result *result)
 	int n = 0;
 	unsigned int frc_data_tmp = 0;
 	unsigned int bw_data_tmp = 0;
+	unsigned int iq_data_tmp = 0;
 
 	for (m = 0; m < (result->tp_num - 1); m++) {
 		for (n = 0; n < (result->tp_num - 1 - m); n++) {
@@ -1959,6 +2108,10 @@ void dvbs_blind_fft_result_handle(struct fft_total_result *result)
 				bw_data_tmp = result->bw[n];
 				result->bw[n] = result->bw[n + 1];
 				result->bw[n + 1] = bw_data_tmp;
+
+				iq_data_tmp = result->iq_swap[n];
+				result->iq_swap[n] = result->iq_swap[n + 1];
+				result->iq_swap[n + 1] = iq_data_tmp;
 			}
 		}
 	}
@@ -2024,7 +2177,8 @@ unsigned int fe_l2a_get_AGC2_accu(void)
 	return AGC2_accu;
 }
 
-unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
+unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz,
+		int *next_step_khz1, int *signal_state)
 {
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
 	int i = 0, j = 0, k = 0, l = 0, m = 0, n = 0;
@@ -2038,6 +2192,11 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 #ifdef DVBS_BLIND_SCAN_DEBUG
 	int tmp = 0;
 #endif
+
+	PR_DVBS("[blind_search_agc2bandwidth %d, blind_search_bw_min %d]",
+			blind_search_agc2bandwidth, blind_search_bw_min);
+	PR_DVBS("[blind_search_pow_th %d].\n",
+			blind_search_pow_th);
 
 	dvbs_wr_byte(0x924, 0x1c); //demod stop
 	tmp2 = dvbs_rd_byte(0x9b0);
@@ -2056,7 +2215,7 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 	dvbs_write_bits(0x922, 0, 3, 1);
 
 	/* AGC2 bandwidth * 0.5M */
-	fe_l2a_set_symbol_rate(1000000 / div);
+	fe_l2a_set_symbol_rate(NULL, 1000000 / div);
 
 	nb_steps = (45000000 / 2000000) * div;
 	//if (nb_steps <= 0)
@@ -2069,7 +2228,12 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 	freq_step = freq_step << 8;
 	PR_DVBS("2 freq_step: %d\n", freq_step);
 
-	init_freq = 0 - (freq_step * nb_steps);
+	init_freq = dvbs_iq_swap ? (0 - (freq_step * nb_steps)) : freq_step * nb_steps;
+
+	if (*signal_state == 1)
+		wait_for_fall = 1;
+	else
+		wait_for_fall = 0;
 
 	for (i = 0; i < nb_steps * 2; ++i) {
 		if (devp->blind_scan_stop)
@@ -2149,9 +2313,12 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 			PR_DVBS("mid_agc2_level %d.\n", mid_agc2_level);
 			PR_DVBS("agc2_ratio     %d.\n", agc2_ratio);
 
-			if (agc2_ratio > BLIND_SEARCH_AGC2BANDWIDTH_80 &&
+			if (agc2_ratio > blind_search_agc2bandwidth &&
 				agc2_level == min_agc2_level &&
-				agc2_level < BLIND_SEARCH_POW_TH) {
+				agc2_level < blind_search_pow_th &&
+				wait_for_fall == 0 &&
+				*signal_state == 0 &&
+				i < 84) {
 				/* rising edge */
 
 				PR_DVBS("Find first edge is rising ...\n");
@@ -2169,22 +2336,26 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 				for (l = 0; l < 10 * div; l++)
 					agc2_level_tab[l] = agc2_level;
 
-			} else if (agc2_ratio > BLIND_SEARCH_AGC2BANDWIDTH_80 &&
-				min_agc2_level < BLIND_SEARCH_POW_TH &&
+			} else if (agc2_ratio > blind_search_agc2bandwidth &&
+				min_agc2_level < blind_search_pow_th &&
 				agc2_level == max_agc2_level && 1 == wait_for_fall) {
 				/* falling edge */
 
-				if (m > BLIND_SEARCH_BW_MIN)
-					n = m;
+				if (*signal_state == 0) {
+					if (m > blind_search_bw_min)
+						n = m;
 
-				if (m == 0)
-					wait_for_fall = 3;
-				else if (m <= BLIND_SEARCH_BW_MIN)
+					if (m == 0)
+						wait_for_fall = 3;
+					else if (m <= blind_search_bw_min)
+						wait_for_fall = 0;
+					else
+						wait_for_fall = 2;
+
+					m = 0;
+				} else {
 					wait_for_fall = 0;
-				else
-					wait_for_fall = 2;
-
-				m = 0;
+				}
 
 				PR_DVBS("Find first edge is falling ...\n");
 				PR_DVBS("agc2_ratio 0x%x, min_agc2_level 0x%x).\n",
@@ -2210,7 +2381,7 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 				//} else {
 				//	break;
 				//}
-			} else if (agc2_ratio > BLIND_SEARCH_POW_TH && 1 == wait_for_fall) {
+			} else if (agc2_ratio > blind_search_pow_th && 1 == wait_for_fall) {
 				wait_for_fall = 0;
 				m = 0;
 			}
@@ -2225,7 +2396,7 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 				j += 1;
 		}
 
-		init_freq = init_freq + freq_step;
+		init_freq = dvbs_iq_swap ? (init_freq + freq_step) : (init_freq - freq_step);
 	}
 
 	dvbs_wr_byte(0x922, tmp1);
@@ -2243,21 +2414,38 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz)
 	 */
 
 	if (n == 0 && j == 0) {
-		asperity = 0;
-		*next_step_khz = (1000 / div) * m;
+		if (wait_for_fall == 1 && *signal_state == 0) {
+			asperity = 0;
+			*next_step_khz = 40000;
+			*next_step_khz1 = (1000 / div) * (m - 44);
+			*signal_state = 1;
+		} else if (wait_for_fall == 0 && *signal_state == 1) {
+			asperity = 0;
+			*next_step_khz = 0;
+			*next_step_khz1 = (1000 / div) * (m - 44);
+			*signal_state = 2;
+		} else {
+			asperity = 0;
+			*next_step_khz = 40000;
+		}
 	} else if (n != 0 && j == 0) {
 		asperity = 1;
 		if (m != 0)
-			*next_step_khz = (1000 / div) * m;
+			*next_step_khz = 40000 - (1000 / div) * m;
 		else
-			*next_step_khz = 0;
+			*next_step_khz = 40000;
 	} else {
 		asperity = 1;
 		if (m != 0)
-			*next_step_khz = (1000 / div) * m;
+			*next_step_khz = 40000 - (1000 / div) * m;
 		else
-			*next_step_khz = 0;
+			*next_step_khz = 40000;
 	}
+
+	PR_DVBS("%s: asperity %d, next_step_khz %d, next_step_khz1 %d.\n",
+			__func__, asperity, *next_step_khz, *next_step_khz1);
+	PR_DVBS("%s: i %d, j %d, m %d, n %d, state %d.\n",
+			__func__, i, j, m, n, *signal_state);
 
 	return asperity;
 }
@@ -2294,7 +2482,7 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_old(int *next_step_khz)
 	dvbs_write_bits(0x922, 0, 3, 1);
 
 	/* AGC2 bandwidth * 0.5M */
-	fe_l2a_set_symbol_rate(1000000 / div);
+	fe_l2a_set_symbol_rate(NULL, 1000000 / div);
 
 	nb_steps = (45000000 / 2000000) * div;
 	//if (nb_steps <= 0)
@@ -2463,4 +2651,867 @@ unsigned int dvbs_blind_check_AGC2_bandwidth_old(int *next_step_khz)
 	*next_step_khz = 0;
 
 	return asperity;
+}
+
+void dvbs_set_iq_swap(unsigned int iq_swap)
+{
+	dvbs_iq_swap = iq_swap;
+}
+
+unsigned int dvbs_get_iq_swap(void)
+{
+	return dvbs_iq_swap;
+}
+
+static unsigned int fe_l2a_blind_check_agc2_bandwidth(struct amldtvdemod_device_s *devp,
+		struct fe_l2a_internal_param *pparams, unsigned int spectrum_invert)
+{
+	//unsigned int minagc2level = 0xffff, maxagc2level = 0x0000, midagc2level,
+	//unsigned int minagc2level = 0x3ffff, maxagc2level = 0x0000, midagc2level,
+	unsigned int minagc2level = 0x3fffff, maxagc2level = 0x0000, midagc2level;
+	unsigned int agc2level, agc2ratio;
+	int init_freq, freq_step;
+	unsigned long long tmp, tmp1, tmp2, tmp4;
+	//int tmp_f;
+	unsigned int asperity = 0;
+	unsigned int waitforfall = 0;
+	unsigned int acculevel = 0;
+	unsigned char div = 2;
+	unsigned int agc2leveltab[20] = {0};
+	int i, j = 0, k, l, m = 0, n = 0, nbsteps, center_oft = 0, center_enb = 0;
+	int integer = 0;
+	unsigned int decimal = 0, BLIND_SEARCH_AGC2BANDWIDTH = 80;
+
+	if (devp->blind_scan_stop)
+		return 0;
+
+	//if (is_meson_t5d_cpu()) {
+		//BLIND_SEARCH_AGC2BANDWIDTH = 60;
+	//}
+	if (BLIND_SEARCH_AGC2BANDWIDTH_DVBS)
+		BLIND_SEARCH_AGC2BANDWIDTH = BLIND_SEARCH_AGC2BANDWIDTH_DVBS;
+
+	PR_DVBS("fe_l2a_BlindCheckAGC2BandWidth-----------\n");
+
+	if (pparams->state == 1 || pparams->state == 2)
+		waitforfall = 1;
+	else
+		waitforfall = 0;
+
+	dvbs_wr_byte(0x924, 0x1c);//demod stop
+	tmp2 = dvbs_rd_byte(0x9b0);
+	dvbs_wr_byte(0x9b0, 0x6);
+
+	tmp4 = dvbs_rd_byte(0x9b5);
+	dvbs_wr_byte(0x9b5, 0x00);
+	dvbs_wr_byte(0x991, 0x40);
+
+	tmp1 = dvbs_rd_byte(0x922);
+	dvbs_write_bits(0x922, 1, 6, 1);
+	dvbs_write_bits(0x922, 1, 7, 1);
+	/* Enable the SR SCAN */
+	dvbs_write_bits(0x922, 0, 4, 1);
+	/* activate the carrier frequency search loop*/
+	dvbs_write_bits(0x922, 0, 3, 1);
+	//AGC2 bandwidth is 1/div MHz //=0.5M
+	fe_l2a_set_symbol_rate(pparams, (unsigned int)(1000000 / div));
+
+	nbsteps = ((int)pparams->tuner_bw * div / 2000000);//4 //8=45000000/2000000*2
+	PR_DVBS("nbsteps is %d(44)\n", nbsteps);
+	if (nbsteps <= 0)
+		nbsteps = 1;
+
+	/* AGC2 step is 1/div MHz */
+	freq_step = (int)(((1000000 << 8) / (pparams->master_clock >> 8)) / div);//0.5M
+	freq_step = (int)(freq_step << 8);
+	PR_DVBS("freq_step is %d\n", freq_step);
+	//init_freq = 0;////////----------------------1--------------------------
+	if (spectrum_invert == 0)
+		init_freq = 0 + freq_step * nbsteps;
+	else
+		init_freq = 0 - freq_step * nbsteps;
+
+	//for(i = 0; i < nbsteps; i++) {
+	for (i = 0; i < nbsteps * 2; i++) {////////-------------------3------------------
+		// Scan on the positive part of the tuner Bw
+
+		if (devp->blind_scan_stop)
+			break;
+
+		dvbs_wr_byte(0x924, 0x1c);
+		dvbs_wr_byte(0x9c3, (init_freq >> 16) & 0xff);
+		dvbs_wr_byte(0x9c4, (init_freq >> 8) & 0xff);
+		dvbs_wr_byte(0x9c5, init_freq  & 0xff);
+
+		if (dvbs_rd_byte(0x9c3) > 127)
+			tmp = (unsigned long long)(255 * 65536LL * 256 +
+				dvbs_rd_byte(0x9c3) * 65536 + dvbs_rd_byte(0x9c4) * 256 +
+				dvbs_rd_byte(0x9c5));
+		else
+			tmp = (unsigned long long)(dvbs_rd_byte(0x9c3) * 65536 +
+					dvbs_rd_byte(0x9c4) * 256 + dvbs_rd_byte(0x9c5));
+		PR_DVBS("hw carrier_freq1 = %lld\n", tmp);
+
+		//tmp_f = tmp * 135000 / 16777216;
+		float_division((long long)tmp * 135000, 16777216, &integer, &decimal);
+		PR_DVBS("hw carrier_freq2 = %lld %d.%d Khz\n", tmp, integer, decimal);
+		dvbs_wr_byte(0x924, 0x18);//Warm start
+		//dvbs2_write_byte(0x912, 0x0);
+		//WAIT_N_MS(5);
+		usleep_range(5000, 5001);
+
+		agc2level = 0;
+		//printf("fe_l2a_GetAGC2Accu---------\n");
+		fe_l2a_get_agc2accu(pparams, &agc2level);
+
+		if (agc2level > 0x1fffff)//0x1ffff
+			agc2level = 0x1fffff;//0x1ffff
+		//printf("clip agc2level is %d\n",agc2level);
+
+		if (i == 0) {
+			minagc2level = agc2level;
+			maxagc2level = agc2level;
+			midagc2level = agc2level;
+
+			for (l = 0; l < 20; l++)
+				agc2leveltab[l] = agc2level;
+		} else {
+			k = i % (20);
+			//agc2leveltab[k] = agc2level;
+
+			if (((agc2level > minagc2level * BLIND_CENT_TH_DVBS / 10) &&
+				(i == 44 || i == 45)) ||
+				(center_oft + BLIND_CENT_BW_DVBS > i && center_oft <= i && i >= 44))
+				center_enb = 1;
+			else
+				center_enb = 0;
+
+			if (i == 44 || i == 45 || center_enb == 1) {
+				PR_DVBS("i is %d,agc2level %d,maxagc2level %d, minagc2level %d\n",
+						i, agc2level, maxagc2level, minagc2level);
+				PR_DVBS("midagc2level %d, center_oft %d, center_enb %d\n",
+						midagc2level, center_oft, center_enb);
+			}
+
+			if ((agc2level > minagc2level * BLIND_CENT_TH_DVBS / 10) &&
+					(i == 44 || i == 45)) {
+				agc2leveltab[k] = midagc2level;
+				center_oft = i;
+			} else if (center_enb == 1) {
+				agc2leveltab[k] = midagc2level;
+			} else {
+				agc2leveltab[k] = agc2level;
+			}
+
+			minagc2level = 0x3fffff;//0x3ffff
+			maxagc2level = 0x0000;
+			acculevel = 0;
+
+			for (l = 0; l < 20; l++) { // Min and max detection
+				if (agc2leveltab[l] < minagc2level)
+					minagc2level = agc2leveltab[l];
+
+				if (agc2leveltab[l] > maxagc2level)
+					maxagc2level = agc2leveltab[l];
+
+				acculevel = acculevel + agc2leveltab[l];
+				//printf("acculevel is %d\n",acculevel);
+			}
+
+			midagc2level = acculevel / (20);
+
+			//if (waitforfall == 0)
+			agc2ratio = (maxagc2level - minagc2level) * 128 / midagc2level;
+			//else
+				//agc2ratio = (maxagc2level - minagc2level) * 128 / midagc2level;
+
+			if (agc2ratio > 0xffff)
+				agc2ratio = 0xffff;
+
+			PR_DVBS("i %d,j %d,agc2level %d,maxagc2level %d,minagc2level %d\n",
+					i, j, agc2level, maxagc2level, minagc2level);
+			PR_DVBS("midagc2level %d,agc2ratio %d,waitforfall %d\n",
+					midagc2level, agc2ratio, waitforfall);
+
+			if (agc2ratio > BLIND_SEARCH_AGC2BANDWIDTH && //40
+					agc2level == minagc2level &&
+					agc2level < BLIND_SEARCH_POW_TH1_DVBS &&
+					waitforfall == 0 && pparams->state == 0 && i < 86) {
+				//asperity = 1; // The first edge is rising
+
+				//if (2 == waitforfall)
+				//	n = m;
+
+				waitforfall = 1;
+				j = 0;
+
+				PR_DVBS("The first edge is rising ---1111111111111111111111\n");
+				PR_DVBS("i is %d,j is %d,m is %d,n is %d,asperity is %d\n",
+						i, j, m, n, asperity);
+				PR_DVBS("init_freq is %d,agc2ratio is %d\n", init_freq, agc2ratio);
+				for (l = 0; l < 20; l++)
+					agc2leveltab[l] = agc2level;
+			} else if (agc2ratio > BLIND_SEARCH_AGC2BANDWIDTH &&
+					agc2level > BLIND_SEARCH_POW_TH2_DVBS &&
+					agc2level == maxagc2level && waitforfall == 1)
+			// Falling edge //
+			{
+				if (pparams->state == 0) {
+					if (m > BLIND_SEARCH_BW_MIN_DVBS)
+						n = m;
+
+					if (m == 0)
+						waitforfall = 3;
+					else if (m <= BLIND_SEARCH_BW_MIN_DVBS)
+						waitforfall = 0;
+					else
+						waitforfall = 2;
+
+					m = 0;
+				} else {
+					waitforfall = 0;
+				}
+
+				PR_DVBS("The first edge is falling, agc2ratio %d 11111111111111\n",
+						agc2ratio);
+				PR_DVBS("i is %d,j is %d,m is %d,n is %d,asperity is %d\n",
+						i, j, m, n, asperity);
+				PR_DVBS("init_freq is %d, agc2ratio is %d\n", init_freq, agc2ratio);
+
+				for (l = 0; l < 20; l++)
+					agc2leveltab[l] = agc2level;
+			} else if (agc2level > BLIND_SEARCH_POW_TH3_DVBS &&
+					waitforfall == 1 && i < 86 && i > 3 && center_enb == 0) {
+				waitforfall = 0;
+				m = 0;
+				PR_DVBS("detect error ---agc2level is %d 1111111111\n", agc2level);
+			} else if ((waitforfall == 1) && ((nbsteps * 1) < i) &&
+				(pparams->state == 2)) {
+				waitforfall = 0;
+				PR_DVBS("detect error ---agc2level is %d 2222222222\n", agc2level);
+				PR_DVBS("i %d, j %d, m %d, n %d, asp %d, initFreq %d, agc2r %d\n",
+					i, j, m, n, asperity, init_freq, agc2ratio);
+			}
+
+			if (waitforfall == 1)
+				m += 1;
+
+			if (waitforfall == 2 || waitforfall == 3)
+				j += 1;
+		} // if (i == 0)  //
+
+		if (spectrum_invert == 0)
+			init_freq = init_freq - freq_step;//edit by yong
+		else
+			init_freq = init_freq + freq_step;
+
+		PR_DVBS("init_freq is %d,freq_step is %d,nbsteps is %d\n", init_freq, freq_step, i);
+	}  // End of for (i=0; i < nbsteps) //
+
+	dvbs_wr_byte(0x922, tmp1);
+	dvbs_wr_byte(0x9b0, tmp2);
+	dvbs_wr_byte(0x9b5, tmp4);
+	// Demod Stop //
+	dvbs_wr_byte(0x924, 0x1c);
+	dvbs_wr_byte(0x9c4, 0x0);
+	dvbs_wr_byte(0x9c5, 0x0);
+
+	if (devp->blind_scan_stop)
+		return 0;
+
+	if (n == 0 && j == 0) { //rising edge followed by a constant level or a falling edge
+		if (waitforfall == 1 && pparams->state == 0) {
+			asperity = 0;
+			pparams->tuner_index_jump = 40000;
+			pparams->tuner_index_jump1 = (1000 / div) * (m - 45);
+			pparams->state = 1;
+		} else if (waitforfall == 0 && (pparams->state == 1 || pparams->state == 2)) {
+			asperity = 0;
+			pparams->tuner_index_jump = 0;
+			pparams->tuner_index_jump1 = (1000 / div) * (m - 45);
+			pparams->state = 3;
+		} else if (waitforfall == 1 && pparams->state == 1) {
+			asperity = 0;
+			pparams->tuner_index_jump = 40000;
+			if (pparams->tuner_index_jump1 > BLIND_SEARCH_BW_DVBS)
+				pparams->state = 0;
+			else
+				pparams->state = 2;
+		} else {
+			asperity = 0;
+			pparams->tuner_index_jump = 40000;
+			//pparams->tuner_index_jump =
+					//40000 - (1000 / div) * (m - 4 + BLIND_SEARCH_OFT_BW);
+		}
+
+		PR_DVBS("asperity is 0,tuner_index_jump is %d,i is %d,j is %d,m is %d,n is %d\n",
+				pparams->tuner_index_jump, i, j, m, n);
+		PR_DVBS("tuner_index_jump1 is %d,state is %d\n",
+				pparams->tuner_index_jump1, pparams->state);
+	} else if (n != 0 && j == 0) {
+	//rising edge followed by a constant level or a falling edge //
+		asperity = 1;
+		if (m != 0)
+			pparams->tuner_index_jump = 40000 - (1000 / div) * m;
+		else
+			pparams->tuner_index_jump = 40000;
+
+		PR_DVBS("asperity is 1,pParams->tuner_index_jump is %d,i is %d,j is %d\n",
+				pparams->tuner_index_jump, i, j);
+		PR_DVBS("m is %d,n is %d\n", m, n);
+	} else {
+		asperity = 1;
+
+		pparams->tuner_index_jump = (1000 / div) * ((45 - j) - n / 2);
+		pparams->tuner_index_jump1 = 23000 + (1000 / div) * (n / 2);
+		pparams->sr = (1000 / div) * n;
+
+		pparams->state = 1;
+		PR_DVBS("asperity is 1,pParams->tuner_index_jump is %d,i is %d,j is %d\n",
+				pparams->tuner_index_jump, i, j);
+		PR_DVBS("m is %d,n is %d\n", m, n);
+		PR_DVBS("tuner_index_jump1 is %d,sr is %d,state is %d\n",
+				pparams->tuner_index_jump1, pparams->sr, pparams->state);
+	}
+
+	PR_DVBS("asperity is %d,init_freq is %d,pParams->tuner_index_jump is %d\n",
+			asperity, init_freq, pparams->tuner_index_jump);
+	return asperity;
+}
+
+static void dvbs_blind_check_signal(struct amldtvdemod_device_s *devp,
+		unsigned int freq_khz, unsigned int *freq_add,
+		unsigned int *freq_add1, unsigned int *state, unsigned int *asperity,
+		unsigned int *sr_est, unsigned int spectrum_invert)
+{
+	unsigned int i;
+	struct fe_l2a_internal_param pparams;
+	//internal_param_ptr handle={0};
+
+	signed int iqpower, agc1power;
+	//unsigned int asperity = 0;
+	unsigned int fld_value[2] = {0};
+	//char cmd[50] = {0};
+	bool satellite_scan = true;
+	//unsigned int demodTimeout = 4500;
+	//unsigned int fecTimeout = 450;
+
+	if (devp->blind_scan_stop)
+		return;
+
+	PR_DVBS("start launch_BlindCheckAGC2BandWidth\n");
+	PR_DVBS("1st set tuner\n");
+
+	pparams.demod_search_algo = 0;
+	pparams.master_clock = 135000000;
+	pparams.tuner_bw = 45000000;
+	pparams.demod_search_standard = FE_SAT_AUTO_SEARCH;
+	pparams.demod_symbol_rate = 1000000;
+	pparams.tuner_index_jump1 = *freq_add1;
+
+	PR_DVBS("parameter initialization!\n");
+
+	//ChipWaitOrAbort(pParams->handle_demod, 10);
+	//usleep(1000);
+	//usleep(2000);//1
+	//NO signal Detection, Read PowerI and PowerQ to check the signal presence
+
+	fld_value[0] = dvbs_rd_byte(0x91a);
+	fld_value[1] = dvbs_rd_byte(0x91b);
+	agc1power = (signed int)(MAKEWORD(fld_value[0], fld_value[1]));
+	iqpower = 0;
+
+	if (agc1power == 0) {
+		// if AGC1 integrator value is 0 then read POWERI, POWERQ registers
+		// Read the IQ power value
+		for (i = 0; i < 5; i++) {
+			fld_value[0] = dvbs_rd_byte(0x916);
+			fld_value[1] = dvbs_rd_byte(0x917);
+			iqpower = iqpower + (signed int)fld_value[0] + (signed int)fld_value[1];
+		}
+		iqpower /= 5;
+	}
+	PR_DVBS("agc1power is %d,iqpower is %d,state is %d,asperity is %d\n",
+			agc1power, iqpower, *state, *asperity);
+	pparams.state = *state;
+
+		//if (((agc1power != 0) || (iqpower >= powerThreshold))
+	if ((*state == 0 || *state == 1 || *state == 2) && *asperity == 0 &&
+			pparams.demod_search_algo == FE_SAT_BLIND_SEARCH &&
+			satellite_scan) { /* Perform edge detection */
+		PR_DVBS("satellite_scan == TRUE satellite_scan is %d\n", satellite_scan);
+		*asperity = fe_l2a_blind_check_agc2_bandwidth(devp, &pparams, spectrum_invert);
+		PR_DVBS("after fe_l2a_BlindCheckAGC2BandWidth tuner_index_jump is %d\n",
+				pparams.tuner_index_jump);
+		PR_DVBS("tuner_index_jump1 is %d\n", pparams.tuner_index_jump1);
+
+		*freq_add = pparams.tuner_index_jump;
+		*freq_add1 = pparams.tuner_index_jump1;
+		*sr_est = pparams.sr;
+
+		*state = pparams.state;
+		PR_DVBS("asperity is %d, freq_add is %d, state is %d\n",
+				*asperity, *freq_add, *state);
+		//io_printf("agc1power is %d,iqpower is %d\n",agc1power,iqpower);
+	} else if ((*state == 3) && (*asperity == 0)) {
+		*asperity = 2;
+	} else if ((*state == 1) && (*asperity == 1)) {
+		*asperity = 2;
+		*state = 3;
+	}
+}
+
+//start to check signal and report event: blind scan result(valid TPs) and progress.
+void dvbs_blind_scan_new_work2(struct amldtvdemod_device_s *devp)
+{
+	struct dvb_frontend *fe = NULL;
+	struct dtv_frontend_properties *c = NULL;
+	//const unsigned int MIN_FREQ_KHZ = devp->blind_min_fre - freq_offset;
+	const unsigned int MAX_FREQ_KHZ = devp->blind_max_fre + freq_offset; //950-1950M, 1100-2150M
+	const unsigned int MIN_FREQ_KHZ =
+			blind_min_freq ? blind_min_freq : devp->blind_min_fre - freq_offset;
+	unsigned int found_tp_num = 0;
+
+	unsigned int f_max, sr_est;
+	int freq_add, freq_add1, freq_add_next, freq_add_dly;
+	unsigned int state, s2_state;
+	//unsigned int fld_value[2] = {0}, agcrfin;
+	unsigned int asperity = 0;
+	int tmp, tmp1, tmp2, tmp3;
+	int tmp3_f, tmp4_f;
+	unsigned int ts_lock = 0, dly_cnt, dly_cnt1, dly_cnt2, second_lock;
+	int sr_est_lock = 0, car_offset_lock = 0, sr_lock, sr_lock_dly, cr_lock, cr_lock_dly;
+	int sr_est_lock2, car_offset_lock2;
+	const unsigned int FREQ_STEP_KHZ = (MAX_FREQ_KHZ - MIN_FREQ_KHZ + 1000) / 100;
+	unsigned int last_step_num = 0, cur_step_num = 0;
+	int integer = 0, integer1 = 0, integer2 = 0, integer3 = 0;
+	unsigned int decimal = 0, decimal1 = 0, decimal2 = 0, decimal3 = 0;
+	enum fe_status status = FE_NONE;
+	unsigned char TRY_LOCK_TIMES = 60; //100ms x 60 = 6000ms
+
+	fe = &devp->frontend;
+	if (unlikely(!fe)) {
+		PR_ERR("%s err, fe is NULL\n", __func__);
+		return;
+	}
+
+	if (devp->blind_scan_stop)
+		return;
+
+	c = &fe->dtv_property_cache;
+	devp->blind_result_frequency = 0;
+	devp->blind_result_symbol_rate = 0;
+
+	PR_DVBS("%d start launch_spectrum\n", dvbs_blind_spectrum_invert);
+	c->symbol_rate = 45000000;
+	c->bandwidth_hz = 8000000;
+	c->modulation = QPSK;
+	c->rolloff = ROLLOFF_35;
+	dvbs2_reg_initial(c->symbol_rate / 1000, 0);
+	devp->demod_status.is_blind_scan = !devp->blind_scan_stop;
+
+	if (devp->singlecable_param.version) {
+		devp->demod_status.is_singlecable = 1;
+		if (devp->singlecable_param.version == SINGLECABLE_VERSION_1_EN50494)
+			dvbs_blind_spectrum_invert = 1;
+		else
+			dvbs_blind_spectrum_invert = 0; //for A
+		//when blind scan started, reset the voltage for H/V polarization.
+		if (devp->singlecable_param.version != SINGLECABLE_VERSION_UNKNOWN)
+			aml_diseqc_set_voltage(fe, SEC_VOLTAGE_13);
+		else
+			PR_ERR("%s: invalid unicable ver %d\n", __func__,
+					devp->singlecable_param.version);
+	}
+
+	f_max = MIN_FREQ_KHZ;
+	freq_add = 0;
+	freq_add1 = 0;
+	freq_add_next = 0;
+	freq_add_dly = 0;
+	state = 0;
+	s2_state = 0;
+	asperity = 0;
+	sr_est = 0;
+
+	while (f_max < MAX_FREQ_KHZ) {
+		if (devp->blind_scan_stop)
+			return;
+
+		PR_DVBS("=====f_max %d KHz,freq_add %d KHz, freq_add1 %d KHz, ",
+				f_max, freq_add, freq_add1);
+		PR_DVBS("state %d,asperity %d,freq_add_dly %d\n",
+				state, asperity, freq_add_dly);
+
+		if (state == 1 && asperity == 0) {
+			f_max = f_max + 40000;
+			freq_add_dly = freq_add1;
+		} else if (state == 2 && asperity == 0) {
+			f_max = f_max + 40000;
+			//freq_add_dly = freq_add1;
+			s2_state = 1;
+		} else if (state == 3 && asperity == 0) {
+			if (s2_state == 1) {
+				freq_add_next = 40000 + 20000 + (freq_add_dly + freq_add1) / 2;
+				f_max = f_max - 40000 + (freq_add1 - freq_add_dly) / 2;
+				sr_est = 40000 + 40000 + (freq_add_dly + freq_add1);
+			} else {
+				freq_add_next = 40000 + (freq_add_dly + freq_add1) / 2;
+				f_max = f_max - 20000 + (freq_add1 - freq_add_dly) / 2;
+				sr_est = 40000 + (freq_add_dly + freq_add1);
+			}
+			PR_DVBS("f_max %d KHz,freq_add %d,freq_add1 %d,freq_add_dly %d\n",
+					f_max, freq_add, freq_add1, freq_add_dly);
+			PR_DVBS("freq_add_next %d, s2_state %d\n", freq_add_next, s2_state);
+		} else if (state == 1 && asperity == 1) {
+			f_max = f_max + freq_add;
+			freq_add_next = freq_add1;
+		} else {
+			f_max = f_max + freq_add;
+		}
+
+		PR_DVBS("begin launch_BlindCheckAGC2BandWidth2---f_max %d\n", f_max);
+
+		c->frequency = f_max;
+		c->symbol_rate = 45000000;
+		c->bandwidth_hz = 8000000;
+		c->modulation = QPSK;
+		c->rolloff = ROLLOFF_35;
+
+		//in Unicable blind scan mode, when try lock TP, the actual IF freq
+		//should be moved to the specified user band freq first
+		if (!devp->blind_scan_stop && devp->demod_status.is_singlecable)
+			dtvdemod_dvbs_unicable_change_channel(fe);
+
+		tuner_set_params(fe);
+		if (devp->singlecable_param.version)
+			usleep_range(4000, 4001);
+		else
+			usleep_range(2000, 2001);
+
+		dvbs_blind_check_signal(devp, f_max, &freq_add, &freq_add1, &state, &asperity,
+				&sr_est, dvbs_blind_spectrum_invert);
+		PR_DVBS("=====end launch_BlindCheckAGC2BandWidth2 f_max %d, ", f_max);
+		PR_DVBS("freq_add %d,freq_add1 %d\n", freq_add, freq_add1);
+		PR_DVBS("state %d, asperity=%d\n", state, asperity);
+
+		//when a signal is detected, report blind scan result
+		if (asperity == 2) {
+			if (devp->blind_scan_stop)
+				return;
+
+			dvbs2_reg_initial(sr_est, 1);
+
+			dly_cnt = 0;
+			second_lock = 0;
+			sr_est_lock2 = 0;
+			car_offset_lock2 = 0;
+			while (dly_cnt < BLIND_SEARCH_TIM_DVBS) {
+				if (devp->blind_scan_stop)
+					return;
+				PR_DVBS("f_max %d KHz,sr_est %d KS/s,dly_cnt %d,second_lock %d, ",
+						f_max, sr_est, dly_cnt, second_lock);
+				PR_DVBS("sr_est_lock2 %d KS/s,car_offset_lock2 %d Hz\n",
+						sr_est_lock2, car_offset_lock2);
+				if (second_lock == 1) {
+					c->frequency = f_max - car_offset_lock2 / 1000;
+					if (!devp->blind_scan_stop && devp->demod_status.is_singlecable)
+						dtvdemod_dvbs_unicable_change_channel(fe);
+					tuner_set_params(fe);
+					if (devp->singlecable_param.version)
+						usleep_range(4000, 4001);
+					else
+						usleep_range(2000, 2001);
+					//st_dvbs2_init2(sr_est_lock);
+					dvbs2_reg_initial((unsigned int)sr_est_lock2, 1);
+				} else {
+					if (dly_cnt > 0) {
+						c->frequency = f_max;
+						if (!devp->blind_scan_stop && devp->demod_status.is_singlecable)
+							dtvdemod_dvbs_unicable_change_channel(fe);
+						tuner_set_params(fe);
+						if (devp->singlecable_param.version)
+							usleep_range(4000, 4001);
+						else
+							usleep_range(2000, 2001);
+						//st_dvbs2_init2(sr_est_lock);
+						dvbs2_reg_initial(sr_est, 1);
+					}
+				}
+
+				ts_lock = 0;
+				dly_cnt1 = 0;
+				dly_cnt2 = 0;
+				sr_est_lock = 0;
+				sr_lock = 0;
+				sr_lock_dly = 0;
+				cr_lock = 0;
+				cr_lock_dly = 0;
+				car_offset_lock = 0;
+				second_lock = 0;
+				while (ts_lock == 0 && dly_cnt < BLIND_SEARCH_TIM_DVBS) {
+					if (devp->blind_scan_stop)
+						return;
+
+					dly_cnt++;
+					sr_lock_dly = sr_lock;
+					cr_lock_dly = cr_lock;
+
+					ts_lock = (dvbs_rd_byte(0x160) >> 3) & 0x1;
+
+					tmp = (dvbs_rd_byte(0x9f0) << 16) +
+						(dvbs_rd_byte(0x9f1) << 8) + dvbs_rd_byte(0x9f2);
+					//tmp_f = ((long long)tmp * 135000) / 16777216;
+					float_division((long long)tmp * 135000, 16777216,
+							&integer, &decimal);
+					tmp1 = (dvbs_rd_byte(0x9f3) << 16) +
+						(dvbs_rd_byte(0x9f4) << 8) + dvbs_rd_byte(0x9f5);
+					//tmp1_f = ((long long)tmp1 * 135000) / 16777216;
+					float_division((long long)tmp1 * 135000, 16777216,
+							&integer1, &decimal1);
+					tmp2 = (dvbs_rd_byte(0x9f6) << 16) +
+						(dvbs_rd_byte(0x9f7) << 8) + dvbs_rd_byte(0x9f8);
+					//tmp2_f = ((long long)tmp2 * 135000) / 16777216;
+					float_division((long long)tmp2 * 135000, 16777216,
+							&integer2, &decimal2);
+					tmp3 = (dvbs_rd_byte(0x9fc) << 16) +
+						(dvbs_rd_byte(0x9fd) << 8) + dvbs_rd_byte(0x9fe);
+					//tmp3_f = ((long long)tmp3 * 135000) / 16777216;
+					float_division((long long)tmp3 * 135000, 16777216,
+							&integer3, &decimal3);
+					tmp3_f = integer3;
+					//PR_DVBS("tmp %d tmp1 %d tmp2 %d tmp3 %d\n",
+							//tmp, tmp1, tmp2, tmp3);
+					PR_DVBS("init sr %d.%d KS/s, up limit sr %d.%d KS/s, ",
+						integer, decimal, integer1, decimal1);
+					PR_DVBS("low limit sr %d.%d KS/s, current sr %d.%d KS/s\n",
+						integer2, decimal2, integer3, decimal3);
+					PR_DVBS("0x9ea is %#x,  0x9e5 is %#x, 0x9e6 is %#x\n",
+						dvbs_rd_byte(0x9ea), dvbs_rd_byte(0x9e5),
+						dvbs_rd_byte(0x9e6));
+
+					tmp4_f = tmp3_f;
+					sr_est_lock = tmp3_f; //KS/s
+					sr_lock = tmp3_f * 1000; //S/s
+					if (sr_est > sr_est_lock) {
+						if (((sr_est - sr_est_lock >
+							sr_est / BLIND_SR_RT_LOW_DVBS) &&
+							sr_est >= BLIND_SEARCH_SR_TH_DVBS) ||
+							(sr_est - sr_est_lock > BLIND_SR_LOW_DVBS &&
+							sr_est < BLIND_SEARCH_SR_TH_DVBS)) {
+							PR_DVBS("sr_est %d,sr_est_lock %d, ",
+								sr_est, sr_est_lock);
+						PR_DVBS("BLIND_SEARCH_SR_LOW %d,ts_lock %d\n",
+								BLIND_SR_LOW_DVBS, ts_lock);
+							break;
+						}
+					} else {
+						if (((sr_est_lock - sr_est >
+							sr_est / BLIND_SR_RT_UP_DVBS) &&
+							sr_est >= BLIND_SEARCH_SR_TH_DVBS) ||
+							(sr_est_lock - sr_est > BLIND_SR_UP_DVBS &&
+							sr_est < BLIND_SEARCH_SR_TH_DVBS)) {
+							PR_DVBS("sr_est %d,sr_est_lock %d, ",
+								sr_est, sr_est_lock);
+						PR_DVBS("BLIND_SEARCH_SR_UP %d,ts_lock %d\n",
+								BLIND_SR_UP_DVBS, ts_lock);
+							break;
+						}
+					}
+
+					tmp = (dvbs_rd_byte(0x9c3) << 16) +
+						(dvbs_rd_byte(0x9c4) << 8) + dvbs_rd_byte(0x9c5);
+					if (tmp > (1 << 23) - 1)
+						tmp = tmp - (1 << 24);
+					//tmp_f = ((long long)tmp * 135000) / 16777216;
+					float_division((long long)tmp * 135000, 16777216,
+							&integer, &decimal);
+					tmp1 = (dvbs_rd_byte(0x9c6) << 16) +
+						(dvbs_rd_byte(0x9c7) << 8) + dvbs_rd_byte(0x9c8);
+					if (tmp1 > (1 << 23) - 1)
+						tmp1 = tmp1 - (1 << 24);
+					//tmp1_f = ((long long)tmp1 * 135000) / 16777216;
+					float_division((long long)tmp1 * 135000, 16777216,
+							&integer1, &decimal1);
+					tmp2 = (dvbs_rd_byte(0x9c9) << 16) +
+						(dvbs_rd_byte(0x9ca) << 8) + dvbs_rd_byte(0x9cb);
+					if (tmp2 > (1 << 23) - 1)
+						tmp2 = tmp2 - (1 << 24);
+					//tmp2_f = ((long long)tmp2 * 135000) / 16777216;
+					float_division((long long)tmp2 * 135000, 16777216,
+							&integer2, &decimal2);
+					tmp3 = (dvbs_rd_byte(0x9cf) << 16) +
+						(dvbs_rd_byte(0x9d0) << 8) + dvbs_rd_byte(0x9d1);
+					if (tmp3 > (1 << 23) - 1)
+						tmp3 = tmp3 - (1 << 24);
+					//tmp3_f = ((long long)tmp3 * 135000) / 16777216;
+					float_division((long long)tmp3 * 135000, 16777216,
+							&integer3, &decimal3);
+					tmp3_f = integer3;
+					//PR_DVBS("tmp %d tmp1 %d tmp2 %d tmp3 %d\n",
+							//tmp, tmp1, tmp2, tmp3);
+					PR_DVBS("init cfo %d.%d, up limit cfo %d.%d, ",
+							integer, decimal, integer1, decimal1);
+					PR_DVBS("low limit cfo %d.%d, current cfo %d.%d\n",
+							integer2, decimal2, integer3, decimal3);
+
+					cr_lock = tmp3_f * 1000;
+					car_offset_lock = tmp3_f * 1000;
+				PR_DVBS("sr_lock %d, sr_lock_dly %d, sr_est_lock %d, sr_est %d\n",
+							sr_lock, sr_lock_dly, sr_est_lock, sr_est);
+					PR_DVBS("cr_lock %d, cr_lock_dly %d, car_offset_lock %d",
+							cr_lock, cr_lock_dly, car_offset_lock);
+					PR_DVBS(", dly_cnt1 %d, dly_cnt2 %d\n", dly_cnt1, dly_cnt2);
+					if (ts_lock == 0) {
+						dly_cnt2++;
+						if (dly_cnt2 > BLIND_SEARCH_TIM2_DVBS &&
+							second_lock == 0) {
+							PR_DVBS("dly_cnt2 %d, ts_lock %d, ",
+								dly_cnt2, ts_lock);
+							PR_DVBS("second_lock %d\n", second_lock);
+							break;
+						}
+					} else {
+						dly_cnt2 = 0;
+					}
+
+					if (abs(sr_lock - sr_lock_dly) < BLIND_SR_DIFF_DVBS &&
+						abs(cr_lock - cr_lock_dly) < BLIND_CR_DIFF_DVBS &&
+						second_lock == 0 && ts_lock == 0) {
+						dly_cnt1++;
+						if (dly_cnt1 > BLIND_SEARCH_TIM1_DVBS) {
+							sr_est_lock2 = tmp4_f; //KS/s
+							car_offset_lock2 = tmp3_f * 1000; //Hz
+							second_lock = 1;
+				PR_DVBS("sr_est_lock2 %d, car_offset_lock2 %d, second_lock %d\n",
+							sr_est_lock2, car_offset_lock2,
+							second_lock);
+						}
+					} else {
+						dly_cnt1 = 0;
+					}
+
+					PR_DVBS("TS_ok %d, second_lock %d, dly %d, dly1 %d\n",
+							ts_lock, second_lock, dly_cnt, dly_cnt1);
+					//msleep(50); //delay 50ms
+					if (devp->singlecable_param.version && !ts_lock)
+						usleep_range(WAITING_TIME * 1000 * 2, WAITING_TIME * 1000 * 2 + 1);
+					else
+						usleep_range(WAITING_TIME * 1000, WAITING_TIME * 1000 + 1);
+				}
+
+				if (ts_lock == 1) {
+					PR_DVBS("sr_est_lock %d, car_offset_lock %d, ts_lock %d\n",
+							sr_est_lock, car_offset_lock, ts_lock);
+					break;
+				}
+			}
+
+			if (ts_lock == 1) {
+				PR_DBGL("search result: freq_est %d KHz, freq_result %d KHz",
+					f_max, f_max - car_offset_lock / 1000);
+				PR_DBGL(", sr_est %d KS/s, sr_result %d KS/s, ",
+					sr_est, sr_est_lock);
+				PR_DBGL("current cfo %d KHz, dvbs lock=%d lock2 %d\n",
+					car_offset_lock / 1000, ts_lock, second_lock);
+
+				found_tp_num++;
+				PR_INFO("----check_signal_result: freq=%d KHz, sr=%d S/s, %d\n",
+					f_max - car_offset_lock / 1000, sr_est_lock * 1000,
+					found_tp_num);
+
+				devp->blind_result_frequency = f_max - car_offset_lock / 1000;
+				devp->blind_result_symbol_rate = (unsigned int)sr_est_lock * 1000;
+				//devp->symbol_rate_manu = sr_est;
+
+				PR_INFO("try lock TP [%d KHz, %d S/s]\n", devp->blind_result_frequency,
+						devp->blind_result_symbol_rate);
+				c->frequency = devp->blind_result_frequency;
+				c->symbol_rate = devp->blind_result_symbol_rate;
+
+				//in Unicable blind scan mode, when try lock TP, the actual IF freq
+				//should be moved to the specified user band freq first
+				if (!devp->blind_scan_stop && devp->demod_status.is_singlecable)
+					dtvdemod_dvbs_unicable_change_channel(fe);
+
+				dtvdemod_dvbs_set_frontend(fe);
+				timer_begain(devp, D_TIMER_DETECT);
+				TRY_LOCK_TIMES = 6;
+				status = FE_NONE;
+				while ((status == FE_TIMEDOUT || status == FE_NONE) && TRY_LOCK_TIMES--) {
+					usleep_range(100000, 110000);
+					dtvdemod_dvbs_read_status(fe, &status, devp->blind_result_frequency, false);
+					PR_INFO("status 0x%x, TRY_LOCK_TIMES %d\n", status, TRY_LOCK_TIMES);
+				}
+				if (status != FE_TIMEDOUT && status != FE_NONE) {
+					PR_INFO("report TP [%d KHz, %d S/s]\n", devp->blind_result_frequency,
+							devp->blind_result_symbol_rate);
+					status = BLINDSCAN_UPDATERESULTFREQ | FE_HAS_LOCK;
+					dvb_frontend_add_event(fe, status);
+					if (devp->blind_step == DTVBLIND_SCAN_STEP_LOCK)
+						wait_searching_end(devp, devp->blind_result_frequency);
+				}
+			}
+		}
+
+		if (asperity == 2 && state == 3) {
+			state = 0;
+			if (ts_lock == 1 || second_lock == 1)
+				freq_add = sr_est_lock / 2 + blind_sr_offset
+						- car_offset_lock / 1000;
+			else
+				freq_add = freq_add_next;
+
+			asperity = 0;
+			s2_state = 0;
+			PR_DVBS("freq_add %d KHz, sr_est_lock %d KS/s, car_offset_lock %d KHz\n",
+					freq_add, sr_est_lock, car_offset_lock / 1000);
+		}
+
+		//report blind scan progress
+		cur_step_num = (f_max - MIN_FREQ_KHZ) / FREQ_STEP_KHZ;
+		PR_DVBS("last %d cur %d %d\n", last_step_num, cur_step_num, FREQ_STEP_KHZ);
+		if (f_max >= MIN_FREQ_KHZ && cur_step_num > last_step_num && cur_step_num < 100) {
+			last_step_num = cur_step_num;
+			devp->blind_result_frequency = cur_step_num;
+			devp->blind_result_symbol_rate = 0;
+
+			status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+			PR_DVBS("blind scan process: [%d%%].\n", devp->blind_result_frequency);
+			dvb_frontend_add_event(fe, status);
+		}
+	}
+
+	PR_INFO("----%s: %d tps found\n", __func__, found_tp_num);
+	if (!devp->blind_scan_stop) {
+		//the time usage of first stage is 10% of the overall time usage.
+		devp->blind_result_frequency = 100;
+		devp->blind_result_symbol_rate = 0;
+		status = BLINDSCAN_UPDATEPROCESS | FE_HAS_LOCK;
+		PR_INFO("%s: force 100%% to upper layer\n", __func__);
+		dvb_frontend_add_event(fe, status);
+		devp->blind_scan_stop = 1;
+		devp->singlecable_param.version = 0;
+	}
+
+	// Get saturation level of input stages
+	//fld_value[1] = dvbs_rd_byte(0x91a);
+	//fld_value[0] = dvbs_rd_byte(0x91b);
+	//agcrfin = (fld_value[1] << 8) + fld_value[0];
+}
+
+void wait_searching_end(struct amldtvdemod_device_s *devp, unsigned int cur_freq)
+{
+	if (!devp) {
+		PR_ERR("%s, null pointer!!!\n", __func__);
+		return;
+	}
+
+	devp->blind_step = DTVBLIND_SCAN_LOCKED_SEARCH;
+	PR_INFO("lock:curfreq:%d search start\n", cur_freq);
+	while (!devp->blind_scan_stop &&
+		devp->blind_step == DTVBLIND_SCAN_LOCKED_SEARCH) {
+		usleep_range(50000, 60000);
+	}
+	PR_INFO("lock:curfreq:%d search end\n", cur_freq);
 }
