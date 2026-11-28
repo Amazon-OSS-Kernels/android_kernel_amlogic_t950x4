@@ -190,8 +190,8 @@ void vLedControl()
 		int board_id = vGetBoardID();
 		if (led_max == 2 && reason == 0) {
 			xLedsStateSetBrightness(1, 51); /*when dual-led, set red led on*/
-		} else if (5 == board_id && reason == 0) { /* abc123 led cannot be control */
-			printf("abc123 cold_boot don't control led\n");
+		} else if (5 == board_id && reason == 0) { /* Maribronze led cannot be control */
+			printf("maribronze cold_boot don't control led\n");
 		} else {
 			xLedsStateSetBrightness(0, 51);
 		}

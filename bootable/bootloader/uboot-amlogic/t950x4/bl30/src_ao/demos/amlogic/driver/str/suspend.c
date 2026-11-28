@@ -132,8 +132,18 @@ void system_resume(uint32_t pm)
 	}
 	else
 	{
+#if defined(SHINE_PROJECT) || defined(HADRIAN_PROJECT)
+/*RTC wake up will not really wake up device, so no need LED off*/
+		if (((REG32(WAKEUP_REASON_STICK_REG)) & 0xf) == RTC_WAKEUP) {
+			printf("RTC_WAKEUP no need LED:OFF\n");
+		} else {
+			printf("LED:OFF\n");
+			xLedsStateSetBrightness(0, 0);
+		}
+#else
 		printf("LED:OFF\n");
 		xLedsStateSetBrightness(0, 0);
+#endif
 	}
 
 	/*Need clr alarm ASAP*/
@@ -170,7 +180,7 @@ void system_suspend(uint32_t pm)
         }
 #endif
 #ifdef SHINE_PROJECT
-/*used for workaround HADRIAN abc123 I2C issue*/
+/*used for workaround HADRIAN MARIBRONZE I2C issue*/
 	if(poweroff_gpioh7){
 		int ret;
         	ret = xGpioSetDir(GPIOH_7,GPIO_DIR_OUT);
@@ -208,7 +218,7 @@ void system_suspend(uint32_t pm)
 		xLedsStateSetBrightness(1, led_brightness*255/100);
 		xLedsStateSetBrightness(0, 0);
 	} else if (5 == board_id) {
-		printf("abc123 suspend don't control led\n");
+		printf("maribronze suspend don't control led\n");
 	} else {
 		printf("others shine project\n");
 		xLedsStateSetBrightness(0, led_brightness*255/100);
