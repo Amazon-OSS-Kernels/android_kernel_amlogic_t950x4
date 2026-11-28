@@ -216,8 +216,8 @@ PROCESS_END:
 }
 
 #define DEFAULT_LED_ID 0
-#define VALE_LED_RED_ID 1
-#define VALE_LED_GREEN_ID 0
+#define abc123_LED_RED_ID 1
+#define abc123_LED_GREEN_ID 0
 static ssize_t amazon_led_pattern_store(struct device *dev,
 			   struct device_attribute *attr,
 			   const char *buf, size_t size)
@@ -245,26 +245,26 @@ static ssize_t amazon_led_pattern_store(struct device *dev,
 	if (led_flag == 2) {
 		switch (pattern) {
 		case 1:
-			meson_led_state_set_brightness(VALE_LED_RED_ID, 51);
-			meson_led_state_set_brightness(VALE_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 51);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
 			break;
 		case 2:
-			meson_led_state_set_brightness(VALE_LED_GREEN_ID, 0);
-			meson_led_state_set_brightness(VALE_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 3:
-			meson_led_state_set_brightness(VALE_LED_GREEN_ID, 51);
-			meson_led_state_set_brightness(VALE_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 51);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 4:
-			meson_led_state_set_blink_off(VALE_LED_RED_ID,
+			meson_led_state_set_blink_off(abc123_LED_RED_ID,
 				0, 500, 500, 0, 0);
-			meson_led_state_set_brightness(VALE_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
 			break;
 		case 5:
-			meson_led_state_set_blink_off(VALE_LED_GREEN_ID,
+			meson_led_state_set_blink_off(abc123_LED_GREEN_ID,
 				0, 500, 500, 0, 0);
-			meson_led_state_set_brightness(VALE_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 6:
 			meson_led_state_set_blink_off(DEFAULT_LED_ID, 1, 500, 500, 0, 0);
