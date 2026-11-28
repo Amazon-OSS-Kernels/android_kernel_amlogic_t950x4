@@ -1,0 +1,8 @@
+*.o.cmd
+*.o
+*.su
+#Eclipse project files
+.cproject
+.project
+.settings/
+tests/bcb_test_tool/out
