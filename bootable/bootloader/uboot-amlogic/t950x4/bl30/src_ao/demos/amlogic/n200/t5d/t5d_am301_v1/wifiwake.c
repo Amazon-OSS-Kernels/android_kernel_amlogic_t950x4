@@ -20,6 +20,12 @@
 uint32_t wake_up_pin = 76;
 int led_brightness = 20;
 int poweroff_gpioh7 = 0;
+int led_flag = 0;
+int RC5_flag = 0;
+#endif
+
+#ifdef DAHLIA_PROJECT
+uint32_t hwid_ch2 = 0;
 #endif
 
 void Wifi_IRQHandle(void);
@@ -60,13 +66,28 @@ void xETHPowerGPIO(void *data)
 	if(*(((u32 *)data) + 2)){
 		led_brightness = *(((u32 *)data) + 2);
 	}
+	if(*(((u32 *)data) + 1)){
+		led_flag = *(((u32 *)data) + 1);
+	}
 	poweroff_gpioh7 = *(((u32 *)data) + 3);
+	RC5_flag = *(((u32 *)data) + 4);
         iprintf("xETHPowerGPIO: -wol_wake_pin=%d=======\n",*(u32 *)data);
         iprintf("xETHPowerGPIO: -led_flags=%d=======\n",*(((u32 *)data) + 1));
         iprintf("xETHPowerGPIO: -led_brightness=%d=======\n",*(((u32 *)data) + 2));
 	iprintf("xETHPowerGPIO: -power off GPIOH_7=%d=======\n",*(((u32 *)data) + 3));
+	iprintf("xETHPowerGPIO: -RC5_flag=%d=======\n",*(((u32 *)data) + 4));
 }
 #else
+
+#ifdef DAHLIA_PROJECT
+void xETHPowerGPIO(void *data)
+{
+        if(*(u32 *)data){
+                 hwid_ch2 = *(u32 *)data;
+        }
+        iprintf("xETHPowerGPIO: -hwid-ch2=%d=======\n",*(u32 *)data);
+}
+#endif
 void Wifi_IRQHandle(void)
 {
         uint32_t buf[4] = {0};
