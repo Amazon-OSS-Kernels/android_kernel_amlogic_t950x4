@@ -1,0 +1,10 @@
+diff a/drivers/amlogic/atv_demod/atv_demod_ops.c b/drivers/amlogic/atv_demod/atv_demod_ops.c	(rejected hunks)
+@@ -1507,7 +1528,7 @@
+ 
+ 	return fe;
+ }
+-EXPORT_SYMBOL(aml_atvdemod_attach);
++EXPORT_SYMBOL_GPL(aml_atvdemod_attach);
+ 
+ int atv_demod_get_adc_status(void)
+ {

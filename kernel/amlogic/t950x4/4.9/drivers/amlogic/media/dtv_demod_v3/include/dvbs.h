@@ -32,9 +32,9 @@
 #define BLIND_SEARCH_BW_MIN           (6)
 #define BLIND_SEARCH_EDGE_NUM         (10)
 
-#define BLIND_SEARCH_POW_TH1_DVBS 40000
+#define BLIND_SEARCH_POW_TH1_DVBS 50000
 #define BLIND_SEARCH_POW_TH2_DVBS 18000
-#define BLIND_SEARCH_POW_TH3_DVBS 60000
+#define BLIND_SEARCH_POW_TH3_DVBS 80000
 #define BLIND_SEARCH_BW_DVBS      6000
 #define BLIND_SR_DIFF_DVBS        1000
 #define BLIND_CR_DIFF_DVBS        2000
@@ -95,8 +95,9 @@ struct fft_in_bw_result {
 
 struct fft_total_result {
 	s32 tp_num;
-	u32 freq[180];
-	u32 bw[180];
+	u32 freq[1000];
+	u32 bw[1000];
+	u32 iq_swap[1000];
 };
 
 #define DVBS_REG_MRELEASE	0x100
@@ -199,6 +200,8 @@ void dvbs_blind_fft_result_handle(struct fft_total_result *total_result);
 unsigned int dvbs_blind_check_AGC2_bandwidth_new(int *next_step_khz,
 	int *next_step_khz1, int *signal_state);
 unsigned int dvbs_blind_check_AGC2_bandwidth_old(int *next_step_khz);
+void dvbs_set_iq_swap(unsigned int iq_swap);
+unsigned int dvbs_get_iq_swap(void);
 void dvbs_blind_scan_new_work2(struct amldtvdemod_device_s *devp);
 void wait_searching_end(struct amldtvdemod_device_s *devp, unsigned int cur_freq);
 int dtvdemod_dvbs_set_frontend(struct dvb_frontend *fe);

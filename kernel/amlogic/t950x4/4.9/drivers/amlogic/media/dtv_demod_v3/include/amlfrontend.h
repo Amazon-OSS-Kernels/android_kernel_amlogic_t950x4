@@ -81,6 +81,9 @@
 /*  V1.1.86  fix significant fluctuations of dvbs snr */
 /*  V1.1.96  fix dvbs blind scan new miss 2150M */
 /*  V1.1.117.1  fix r842 dvbt/t2 LTE interferer test fail */
+/*  V1.1.141 fix init and sleep flow and state */
+/*  V1.1.145 fix suspend/init flow */
+/*  V1.1.150 fix dvbs auto sr config(cause unlock) */
 /****************************************************/
 /****************************************************************/
 /*               AMLDTVDEMOD_VER  Description:                  */
@@ -97,9 +100,9 @@
 /*->The last four digits indicate the release time              */
 /****************************************************************/
 #define KERNEL_4_9_EN		1
-#define AMLDTVDEMOD_VER "V1.1.117.1"
-#define DTVDEMOD_VER	"2023/11/02: fix r842 dvbt/t2 LTE interferer test fail"
-#define AMLDTVDEMOD_T2_FW_VER "V1551.20220524"
+#define AMLDTVDEMOD_VER "V1.1.150.1"
+#define DTVDEMOD_VER	"2025/04/23: fix dvbt/t2 performance test failed"
+#define AMLDTVDEMOD_T2_FW_VER "V1542.20250421"
 #define DEMOD_DEVICE_NAME  "dtvdemod"
 
 #define THRD_TUNER_STRENGTH_ATSC (-87)
@@ -413,6 +416,7 @@ struct amldtvdemod_device_s {
 	struct timer_t gtimer[4];
 
 	bool inited;
+	bool suspended;
 };
 
 /*int M6_Demod_Dtmb_Init(struct aml_fe_dev *dev);*/
@@ -557,4 +561,5 @@ u32 dvbc_get_per(void);
 unsigned int demod_is_t5d_cpu(struct amldtvdemod_device_s *devp);
 int dtmb_information(struct seq_file *seq);
 int aml_dtvdm_read_ber(struct dvb_frontend *fe, u32 *ber);
+int dtvdemod_dvbs_unicable_change_channel(struct dvb_frontend *fe);
 #endif

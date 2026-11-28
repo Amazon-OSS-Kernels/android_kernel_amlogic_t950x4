@@ -75,7 +75,10 @@
 /* 2021/12/29 --- V2.32 --- Fix unable to find symbol aml_atvdemod_attach. */
 /* 2022/06/16 --- V2.33 --- Fix audio setting and resume. */
 /* 2022/08/27 --- V2.34 --- Fix ripples. */
-#define AMLATVDEMOD_VER "V2.34"
+/* 2023/07/04 --- V2.35 --- add afc enable and state IO control. */
+/*                          add new agc pwm config. */
+/*                          fix nicam bg output again. */
+#define AMLATVDEMOD_VER "V2.35"
 
 struct aml_atvdemod_device *amlatvdemod_devp;
 
@@ -551,11 +554,14 @@ static void aml_atvdemod_dt_parse(struct aml_atvdemod_device *pdev)
 		return;
 	}
 
-	ret = of_property_read_u32(node, "reg_23cf", &val);
-	if (ret)
-		pr_err("can't find reg_23cf.\n");
-	else
-		pdev->reg_23cf = val;
+	/* use DTV agc pin and rc */
+	ret = of_property_read_u32(node, "common_agc", &val);
+	if (ret) {
+		atvdemod_agc_new = 0;
+		pr_err("can't find common_agc.\n");
+	} else {
+		atvdemod_agc_new = val;
+	}
 
 	ret = of_property_read_u32(node, "audio_gain_val", &val);
 	if (ret)
@@ -728,9 +734,9 @@ static int aml_atvdemod_probe(struct platform_device *pdev)
 		dev->periphs_reg_base = devm_ioremap_nocache(
 				&pdev->dev, res->start, size_io_reg);
 		if (!dev->periphs_reg_base) {
-			ret = -ENXIO;
+			/* ret = -ENXIO; */
 			pr_err("periphs ioremap failed.\n");
-			goto fail_get_resource;
+			/* goto fail_get_resource; */
 		}
 
 		pr_info("periphs start = 0x%p, size = 0x%x, base = 0x%p.\n",
@@ -740,7 +746,7 @@ static int aml_atvdemod_probe(struct platform_device *pdev)
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
 	if (!res) {
-		pr_err("no audiodemod memory resource.\n");
+		pr_err("no audio demod memory resource.\n");
 		dev->audiodemod_reg_base = NULL;
 	} else {
 		size_io_reg = resource_size(res);

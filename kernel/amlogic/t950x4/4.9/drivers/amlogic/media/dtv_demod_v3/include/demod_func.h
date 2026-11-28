@@ -682,6 +682,7 @@ struct fe_l2a_internal_param {
 	//struct io_access		tuner_io_fcn;
 };
 
+int timer_begain(struct amldtvdemod_device_s *devp, enum ddemod_timer_s tmid);
 bool tuner_find_by_name(struct dvb_frontend *fe, const char *name);
 void tuner_set_params(struct dvb_frontend *fe);
 int tuner_get_ch_power(struct dvb_frontend *fe);

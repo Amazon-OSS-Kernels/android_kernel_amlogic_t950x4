@@ -1050,6 +1050,11 @@ unsigned int write_riscv_ram(void)
 	unsigned int ret = 0;
 	struct amldtvdemod_device_s *devp = dtvdemod_get_dev();
 
+	if (devp->fw_buf[0] == 0x0 && devp->fw_buf[1] == 0x0) {
+		PR_ERR("fw is not loaded yet\n");
+		return 2;
+	}
+
 	demod_top_write_reg(DEMOD_TOP_CFG_REG_4, 0xa0);
 
 	for (ck0 = 0; ck0 < (10240 + 1024) * 4; ck0 += 4) {

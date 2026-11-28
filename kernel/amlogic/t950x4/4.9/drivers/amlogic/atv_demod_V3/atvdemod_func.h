@@ -21,7 +21,7 @@
 struct v4l2_frontend;
 struct atv_demod_priv;
 
-#define AUIDO_CARRIER_POWER_MIN    150
+#define AUDIO_CARRIER_POWER_MIN    150
 
 #define HHI_ATV_DMD_SYS_CLK_CNTL		0x10f3
 
@@ -34,6 +34,7 @@ extern bool aud_reinit;
 extern bool aud_mono_only;
 extern bool atv_audio_overmodulated_en;
 extern unsigned int non_std_en;
+extern unsigned int atvdemod_agc_new;
 
 enum broadcast_standard_e {
 	ATVDEMOD_STD_NTSC = 0,

@@ -15,7 +15,7 @@
  *
  */
 
-/* Standard Liniux Headers */
+/* Standard Linux Headers */
 #include <linux/module.h>
 #include <linux/i2c.h>
 #include <linux/delay.h>
@@ -60,7 +60,7 @@ unsigned int atv_video_gain;
 unsigned int carrier_amplif_val = 0xc030901;
 unsigned int extra_input_fil_val = 0x1030501;
 bool aud_dmd_jilinTV;
-unsigned int if_freq = 4250000;	/*PAL-DK:3250000;NTSC-M:4250000*/
+unsigned int if_freq = 4250000; /*PAL-DK:3250000;NTSC-M:4250000*/
 unsigned int if_inv;
 
 int afc_default = CARR_AFC_DEFAULT_VAL;
@@ -88,6 +88,7 @@ unsigned int atvdemod_debug_en;
 
 /*1:gpio mode output low;2:pwm mode*/
 unsigned int atvdemod_agc_pinmux = 2;
+unsigned int atvdemod_agc_new;
 unsigned int atvdemod_afc_range = 5;
 unsigned int atvdemod_afc_offset = 500;
 
@@ -202,10 +203,11 @@ void atv_dmd_misc(void)
 		return;
 	}
 
-	atv_dmd_wr_byte(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x38);	/*zhuangwei*/
+	if (!atvdemod_agc_new)
+		atv_dmd_wr_byte(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x38); /*zhuangwei*/
 	/*cpu.write_byte(8'h1A,8'h0E,8'h06);//zhuangwei*/
 	/*cpu.write_byte(8'h19,8'h01,8'h7f);//zhuangwei*/
-	atv_dmd_wr_byte(APB_BLOCK_ADDR_VDAGC, 0x45, 0x90);	/*zhuangwei*/
+	atv_dmd_wr_byte(APB_BLOCK_ADDR_VDAGC, 0x45, 0x90); /*zhuangwei*/
 
 	atv_dmd_wr_long(APB_BLOCK_ADDR_VDAGC, 0x44, 0x5c8808c1);/*zhuangwei*/
 	if (tuner_id == AM_TUNER_R840 || tuner_id == AM_TUNER_R842) {
@@ -216,20 +218,22 @@ void atv_dmd_misc(void)
 			atv_dmd_wr_long(APB_BLOCK_ADDR_VDAGC, 0x3c, reg_23cf);
 		/*guanzhong@20150804a*/
 		atv_dmd_wr_byte(APB_BLOCK_ADDR_SIF_STG_2, 0x00, 0x1);
-		if (is_meson_txhd_cpu()) {
-			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
-					0x10, 0x00011020);
-			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
-					0x08, 0x3d170200);
-			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
-					0x14, 0x01010855);
-			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
-					0x1C, 0x03010855);
-		} else {
-			/* bit[0] = 0 for auto agc */
-			/* bit[0] = 1 for foce agc */
-			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
-					0x08, 0x601b0200);
+		if (!atvdemod_agc_new) {
+			if (is_meson_txhd_cpu()) {
+				atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
+						0x10, 0x00011020);
+				atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
+						0x08, 0x3d170200);
+				atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
+						0x14, 0x01010855);
+				atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
+						0x1C, 0x03010855);
+			} else {
+				/* bit[0] = 0 for auto agc */
+				/* bit[0] = 1 for force agc */
+				atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM,
+						0x08, 0x601b0200);
+			}
 		}
 		/*dezhi@20150610a 0x1a maybe better?!*/
 		/* atv_dmd_wr_byte(APB_BLOCK_ADDR_AGC_PWM, 0x09, 0x19); */
@@ -239,8 +243,10 @@ void atv_dmd_misc(void)
 		if (broad_std == AML_ATV_DEMOD_VIDEO_MODE_PROP_PAL_BG)
 			atv_dmd_wr_long(APB_BLOCK_ADDR_VDAGC, 0x3c, 0x32);
 		else
-			atv_dmd_wr_long(APB_BLOCK_ADDR_VDAGC, 0x3c, reg_23cf);
-		atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x46170200);
+			atv_dmd_wr_long(APB_BLOCK_ADDR_VDAGC, 0x3c, 0x88188832);
+
+		if (!atvdemod_agc_new)
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x46170200);
 	}
 
 	if (tuner_id == AM_TUNER_MXL661) {
@@ -252,6 +258,9 @@ void atv_dmd_misc(void)
 	} else if (tuner_id == AM_TUNER_ATBM2040) {
 		atv_dmd_wr_long(APB_BLOCK_ADDR_DAC_UPS, 0x04, 0xc8fa0000);
 		atv_dmd_wr_long(APB_BLOCK_ADDR_DAC_UPS, 0x00, 0x704000);
+	} else if (tuner_id == AM_TUNER_ATBM253) {
+		atv_dmd_wr_long(APB_BLOCK_ADDR_DAC_UPS, 0x04, 0xc8fa0000);
+		atv_dmd_wr_long(APB_BLOCK_ADDR_DAC_UPS, 0x00, 0x604000);
 	} else {
 		/*zhuangwei 0xdafa0000*/
 		atv_dmd_wr_long(APB_BLOCK_ADDR_DAC_UPS, 0x04, 0xc8fa0000);
@@ -1368,11 +1377,18 @@ void configure_receiver(int Broadcast_Standard, unsigned int Tuner_IF_Frequency,
 	/*26 dB dynamic range*/
 	atv_dmd_wr_byte(APB_BLOCK_ADDR_AGC_PWM, 0x09, 0xa);
 	if (tuner_id == AM_TUNER_R840 || tuner_id == AM_TUNER_R842) {
-		/*config pwm for tuner r840*/
-		atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0, 0xc80); /*10KHz*/
-		/* guanzhong for Tuner AGC shock */
-		atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x46180200);
-		/* atv_dmd_wr_byte(APB_BLOCK_ADDR_ADC_SE,1,0xf);//Kd = 0xf */
+		if (atvdemod_agc_new) {
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x10, 0x11020);
+			/* target: 0x20, kp: 8. */
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x46080200);
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x1c, 0x2010855);
+		} else {
+			/*config pwm for tuner r840*/
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0, 0xc80); /*10KHz*/
+			/* guanzhong for Tuner AGC shock */
+			atv_dmd_wr_long(APB_BLOCK_ADDR_AGC_PWM, 0x08, 0x46180200);
+			/* atv_dmd_wr_byte(APB_BLOCK_ADDR_ADC_SE,1,0xf);//Kd = 0xf */
+		}
 	}
 }
 
@@ -2217,7 +2233,7 @@ int aml_audiomode_autodet(struct v4l2_frontend *v4l2_fe)
 			p->frequency <= ATV_SECAM_LC_100MHZ) {
 			retrieve_vpll_carrier_audio_power(
 					&carrier_power, 100);
-			if (carrier_power < AUIDO_CARRIER_POWER_MIN) {
+			if (carrier_power < AUDIO_CARRIER_POWER_MIN) {
 				broad_std =
 				AML_ATV_DEMOD_VIDEO_MODE_PROP_SECAM_LC;
 				pr_err("%s,carrier %d too low, set L to LC.\n",
@@ -2350,7 +2366,7 @@ int aml_audiomode_autodet(struct v4l2_frontend *v4l2_fe)
 	pr_err("%s:broad_std:%d,carrier_power_average_max:%lu\n",
 			__func__, broad_std, carrier_power_average_max);
 
-	if (carrier_power_average_max < AUIDO_CARRIER_POWER_MIN) {
+	if (carrier_power_average_max < AUDIO_CARRIER_POWER_MIN) {
 		pr_err("%s,carrier too low error\n", __func__);
 		if (secam_signal) {
 			broad_std =
