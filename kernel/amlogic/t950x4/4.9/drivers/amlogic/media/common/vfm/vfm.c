@@ -237,7 +237,8 @@ retry:
 			 */
 			for (j = 0; j < p->vfm_map_size; j++) {
 				/*over write node.*/
-				strcpy(pi->name[j], p->name[j]);
+				strncpy(pi->name[j], p->name[j], VFM_NAME_LEN - 1);
+				pi->name[j][VFM_NAME_LEN - 1] = '\0';
 			}
 			pi->vfm_map_size = p->vfm_map_size;
 			pi->valid = 1;
