@@ -876,7 +876,8 @@ static int pts_lookup_offset_inline_locked(u8 type, u32 offset, u32 *val,
 			*frame_size = p->size;
 
 		if ((p2) &&
-			(OFFSET_DIFF(offset, p2->offset) < lookup_threshold)) {
+			(OFFSET_DIFF(offset, p2->offset) < lookup_threshold) &&
+			(OFFSET_EQLATER(offset, p2->offset))) {
 			if (p2->val == 0)	/* FFT: set valid vpts */
 				p2->val = 1;
 			if (tsync_get_debug_pts_checkout()) {

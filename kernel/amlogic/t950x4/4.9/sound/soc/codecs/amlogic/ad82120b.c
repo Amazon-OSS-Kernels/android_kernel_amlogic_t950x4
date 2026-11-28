@@ -1614,11 +1614,28 @@ static int ad82120b_get_regeister_value(struct snd_kcontrol *kcontrol,
 	struct ad82120b_data *ad82120b = snd_soc_codec_get_drvdata(codec);
 	struct snd_ctl_tlv *tlv;
 	char *val = (char *)bytes + sizeof(*tlv);
+	char tmp_string[AD82120B_PARAM_COUNT];
+	char *p_string = &tmp_string[0];
 	char *p = ad82120b->m_reg_tab;
-	int res = 0;
-	res = copy_to_user(val, p, AD82120B_REGISTER_COUNT * 2);
+	int i, res = 0;
+	unsigned int curr_fault;
+
+	for (i = 0; i < AD82120B_REGISTER_COUNT; i++) {
+		regmap_read(ad82120b->regmap, m_reg_tab[i][0], &curr_fault);
+		*p = m_reg_tab[i][0];
+		*(p + 1) = curr_fault;
+		p += 2;
+	}
+
+	p = ad82120b->m_reg_tab;
+	for (i = 0; i < AD82120B_REGISTER_COUNT * 2; i++) {
+		tmp_string[i] = *p;
+		p++;
+	}
+	res = copy_to_user(val, p_string, AD82120B_REGISTER_COUNT * 2);
 	if (res)
 		return -EFAULT;
+
 	return 0;
 }
 static int ad82120b_set_reg_setting_enable(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value

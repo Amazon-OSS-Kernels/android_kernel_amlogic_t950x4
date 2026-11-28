@@ -28,7 +28,9 @@
 #include <linux/amlogic/leds_state.h>
 #include <linux/uaccess.h>
 
+#define CONFIG_NAME_LEN 64
 extern int idme_get_oem_data(char *oem_data);
+extern int idme_get_config_name(char *config_name);
 static void meson_ledled_set_twenty_percent(struct work_struct *work)
 {
 #ifdef CONFIG_NEW_LED_BR
@@ -36,10 +38,15 @@ static void meson_ledled_set_twenty_percent(struct work_struct *work)
 	meson_led_state_set_brightness(0, 40);/* 50 percent brightness */
 #else
 	char oem_data[128] = {0};
+	char idme_config_name[CONFIG_NAME_LEN] = {0};
 	idme_get_oem_data(oem_data);
-	if (strstr(oem_data, "shine-tm") != NULL) {
+	idme_get_config_name(idme_config_name);
+	if ((strstr(oem_data, "shine-tm") != NULL) && (strstr(idme_config_name, "marialuminium") == NULL)) {
 		pr_info("%s set brightness to 50%%\n", DRIVER_NAME);
 		meson_led_state_set_brightness(0, 127);/* 50 percent brightness */
+	} else if (strstr(idme_config_name, "marialuminium") != NULL) {
+		pr_info("%s set brightness to 30%%\n", DRIVER_NAME);
+		meson_led_state_set_brightness(0, 79);/* 30 percent brightness */
 	} else {
 		pr_info("%s set brightness to 20%%\n", DRIVER_NAME);
 		meson_led_state_set_brightness(0, 51);/* 20 percent brightness */
@@ -209,8 +216,8 @@ PROCESS_END:
 }
 
 #define DEFAULT_LED_ID 0
-#define ABC_LED_RED_ID 1
-#define ABC_LED_GREEN_ID 0
+#define abc123_LED_RED_ID 1
+#define abc123_LED_GREEN_ID 0
 static ssize_t amazon_led_pattern_store(struct device *dev,
 			   struct device_attribute *attr,
 			   const char *buf, size_t size)
@@ -238,26 +245,26 @@ static ssize_t amazon_led_pattern_store(struct device *dev,
 	if (led_flag == 2) {
 		switch (pattern) {
 		case 1:
-			meson_led_state_set_brightness(ABC_LED_RED_ID, 51);
-			meson_led_state_set_brightness(ABC_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 51);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
 			break;
 		case 2:
-			meson_led_state_set_brightness(ABC_LED_GREEN_ID, 0);
-			meson_led_state_set_brightness(ABC_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 3:
-			meson_led_state_set_brightness(ABC_LED_GREEN_ID, 51);
-			meson_led_state_set_brightness(ABC_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 51);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 4:
-			meson_led_state_set_blink_off(ABC_LED_RED_ID,
+			meson_led_state_set_blink_off(abc123_LED_RED_ID,
 				0, 500, 500, 0, 0);
-			meson_led_state_set_brightness(ABC_LED_GREEN_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_GREEN_ID, 0);
 			break;
 		case 5:
-			meson_led_state_set_blink_off(ABC_LED_GREEN_ID,
+			meson_led_state_set_blink_off(abc123_LED_GREEN_ID,
 				0, 500, 500, 0, 0);
-			meson_led_state_set_brightness(ABC_LED_RED_ID, 0);
+			meson_led_state_set_brightness(abc123_LED_RED_ID, 0);
 			break;
 		case 6:
 			meson_led_state_set_blink_off(DEFAULT_LED_ID, 1, 500, 500, 0, 0);

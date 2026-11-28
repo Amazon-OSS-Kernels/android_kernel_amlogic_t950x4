@@ -32,6 +32,7 @@
 #define PRODUCT_FEATURE_NAME_WAN "wan"
 #define MAC_SEC_KEY "mac_sec"
 #define MAC_SEC_OWNER 1000
+#define CONFIG_NAME_LEN 64
 
 static int idme_proc_show(struct seq_file *seq, void *v)
 {
@@ -131,6 +132,17 @@ int idme_get_oem_data(char *oem_data)
 }
 
 EXPORT_SYMBOL(idme_get_oem_data);
+
+int idme_get_config_name(char *config_name)
+{
+	struct device_node *idme_node;
+	int len;
+
+	idme_node = of_find_node_by_path("/idme/config_name");
+	strncpy(config_name, (char *)of_get_property(idme_node, "value", &len), CONFIG_NAME_LEN);
+	return 0;
+}
+EXPORT_SYMBOL(idme_get_config_name);
 
 unsigned int idme_get_bootmode(void)
 {

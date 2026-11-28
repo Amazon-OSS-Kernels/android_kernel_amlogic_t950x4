@@ -1081,11 +1081,15 @@ static int ad82088d_dac_event(struct snd_soc_dapm_widget *w,
 		 * so we should always be safe).
 		 */
 		msleep(20);
-		ret = snd_soc_update_bits(codec, AD82088D_STATE_CTRL3_REG,
-					  AD82088D_MUTE, 0);
-		if (ret < 0)
-			dev_err(codec->dev,
-				"failed to write MUTE register: %d\n", ret);
+		if (!ad82088d->mute) {
+			ret = snd_soc_update_bits(codec,
+						AD82088D_STATE_CTRL3_REG,
+						AD82088D_MUTE, 0);
+			if (ret < 0)
+				dev_err(codec->dev,
+					"failed to write MUTE register: %d\n",
+					ret);
+		}
 		/* Turn on AD82088D periodic fault checking/handling */
 		ad82088d->last_fault = 0xFF;
 		schedule_delayed_work(&ad82088d->fault_check_work,
@@ -1450,12 +1454,28 @@ static int ad82088d_get_regeister_value(struct snd_kcontrol *kcontrol,
 	struct ad82088d_data *ad82088d = snd_soc_codec_get_drvdata(codec);
 	struct snd_ctl_tlv *tlv;
 	char *val = (char *)bytes + sizeof(*tlv);
+	char tmp_string[AD82088D_PARAM_COUNT];
+	char *p_string = &tmp_string[0];
 	char *p = ad82088d->m_reg_tab;
-	int res = 0;
+	int i, res = 0;
+	unsigned int curr_fault;
 
-	res = copy_to_user(val, p, AD82088D_REGISTER_COUNT * 2);
+	for (i = 0; i < AD82088D_REGISTER_COUNT; i++) {
+		regmap_read(ad82088d->regmap, m_reg_tab[i][0], &curr_fault);
+		*p = m_reg_tab[i][0];
+		*(p + 1) = curr_fault;
+		p += 2;
+	}
+
+	p = ad82088d->m_reg_tab;
+	for (i = 0; i < AD82088D_REGISTER_COUNT * 2; i++) {
+		tmp_string[i] = *p;
+		p++;
+	}
+	res = copy_to_user(val, p_string, AD82088D_REGISTER_COUNT * 2);
 	if (res)
 		return -EFAULT;
+
 	return 0;
 }
 static int ad82088d_set_reg_setting_enable(struct snd_kcontrol *kcontrol,

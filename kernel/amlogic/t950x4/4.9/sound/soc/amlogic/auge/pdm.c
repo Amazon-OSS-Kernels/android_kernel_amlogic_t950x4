@@ -1136,7 +1136,7 @@ static int aml_pdm_platform_probe(struct platform_device *pdev)
 	if ((strstr(oem_data, "shine-jm") != NULL) ||
 		(strstr(oem_data, "shine-jb") != NULL)) {
 		dev_err(&pdev->dev,
-			"abc123 and abc123 no need pdm pins.\n");
+			"delphinium and mallard no need pdm pins.\n");
 	} else {
 		p_pdm->pdm_pins = devm_pinctrl_get_select(&pdev->dev, "pdm_pins");
 		if (IS_ERR(p_pdm->pdm_pins)) {
