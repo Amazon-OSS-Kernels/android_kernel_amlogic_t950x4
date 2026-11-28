@@ -63,7 +63,7 @@ static unsigned int g_lcd_tcon_valid;
 #ifdef CONFIG_AML_LCD_TCON
 static int gLcdTconDataCnt, gLcdTconSpi_cnt;
 static unsigned int g_lcd_tcon_bin_block_cnt;
-static unsigned char *g_lcd_tcon_bin_path_mem;
+static unsigned char *g_lcd_tcon_bin_path_mem, *g_lcd_tcon_bin_path_resv_mem;
 
 static int handle_tcon_ext_pmu_data(int index, int flag, unsigned char *buf);
 #endif
@@ -187,6 +187,18 @@ void *handle_lcd_ext_buf_get(void)
 }
 
 #ifdef CONFIG_AML_LCD_TCON
+int __attribute__((weak))
+	get_tcon_bin_size_by_id(int bin_id)
+{
+	return 0;
+}
+
+int __attribute__((weak))
+	read_tcon_bin_data_by_id(unsigned char *data_buf, int buf_size, int bin_id)
+{
+	return 0;
+}
+
 static unsigned int handle_tcon_char_data_size_align(unsigned int size)
 {
 	unsigned int new_size;
@@ -220,6 +232,27 @@ void *handle_tcon_path_mem_get(unsigned int size)
 	return g_lcd_tcon_bin_path_mem;
 }
 
+void *handle_tcon_path_resv_mem_get(unsigned int size)
+{
+	 unsigned int data_size = 0;
+
+	 if (!g_lcd_tcon_bin_path_resv_mem) {
+			 ALOGE("%s, buf is null\n", __func__);
+			 return NULL;
+	 }
+
+	 data_size = g_lcd_tcon_bin_path_resv_mem[4] |
+			 (g_lcd_tcon_bin_path_resv_mem[5] << 8) |
+			 (g_lcd_tcon_bin_path_resv_mem[6] << 16) |
+			 (g_lcd_tcon_bin_path_resv_mem[7] << 24);
+	 if (data_size > size) {
+			 ALOGE("%s, buf size invalid\n", __func__);
+			 return NULL;
+	 }
+
+	 return g_lcd_tcon_bin_path_resv_mem;
+}
+
 static char *handle_tcon_path_file_name_get(unsigned int index)
 {
 	unsigned int n;
@@ -240,34 +273,12 @@ static char *handle_tcon_path_file_name_get(unsigned int index)
 	return str;
 }
 
-static int handle_tcon_path(void)
+static int handle_tcon_path_default(unsigned int version)
 {
 	unsigned char *buf;
-	char str[30], env_str[30];
+	char str[30];
 	const char *ini_value = NULL;
-	unsigned int temp, i, n, version, header, block_cnt, data_size, crc32;
-
-	/* version */
-	ini_value = IniGetString("tcon_Path", "version", "0");
-	if (model_debug_flag & DEBUG_TCON)
-		ALOGD("%s, version is (%s)\n", __func__, ini_value);
-	version = strtoul(ini_value, NULL, 0);
-
-	/* tcon_bin_header */
-	ini_value = IniGetString("tcon_Path", "header", "0");
-	if (model_debug_flag & DEBUG_TCON)
-		ALOGD("%s, header is (%s)\n", __func__, ini_value);
-	header = strtoul(ini_value, NULL, 0);
-	snprintf(str, 30, "%d", header);
-	setenv("model_tcon_bin_header", str);
-
-	/* tcon regs bin */
-	ini_value = IniGetString("tcon_Path", "TCON_BIN_PATH", "null");
-	if (!strcmp(ini_value, "null")) {
-		if (model_debug_flag & DEBUG_TCON)
-			ALOGE("%s, tcon bin load file error!\n", __func__);
-	}
-	setenv("model_tcon", ini_value);
+	unsigned int temp, i, n, block_cnt, data_size, crc32;
 
 	/* tcon data bin path */
 	g_lcd_tcon_bin_path_mem = (unsigned char *) malloc(CC_MAX_TCON_BIN_PATH_SIZE);
@@ -293,6 +304,12 @@ static int handle_tcon_path(void)
 	buf[13] = (temp >> 8) & 0xff;
 	buf[14] = (temp >> 16) & 0xff;
 	buf[15] = (temp >> 24) & 0xff;
+
+	ini_value = IniGetString("tcon_Path", "init_load", "0");
+	if (model_debug_flag & DEBUG_TCON)
+		ALOGD("%s, init_load is (%s)\n", __func__, ini_value);
+	temp = strtoul(ini_value, NULL, 0);
+	buf[20] = temp & 0xff;
 
 	block_cnt = 0;
 	n = 32;
@@ -340,7 +357,11 @@ static int handle_tcon_path(void)
 		buf[18] = (block_cnt >> 16) & 0xff;
 		buf[19] = (block_cnt >> 24) & 0xff;
 	} else {/* tcon data bin: new data format */
+#if defined(CONFIG_DEVICE_PRODUCT_HADRIAN) || defined(CONFIG_DEVICE_PRODUCT_SHINE)
+		for (i = 0; i < 20; i++) {
+#else
 		for (i = 0; i < 32; i++) {
+#endif
 			snprintf(str, 30, "TCON_DATA_%d_BIN_PATH", i);
 			ini_value = IniGetString("tcon_Path", str, "null");
 			if (strcmp(ini_value, "null") == 0)
@@ -362,7 +383,7 @@ static int handle_tcon_path(void)
 		buf[19] = (block_cnt >> 24) & 0xff;
 	}
 
-	/* tcon data bin path */
+	/* g_lcd_tcon_bin_block_cnt default for uboot load */
 	g_lcd_tcon_bin_block_cnt = block_cnt;
 
 	/* data size */
@@ -379,6 +400,180 @@ static int handle_tcon_path(void)
 	buf[2] = (crc32 >> 16) & 0xff;
 	buf[3] = (crc32 >> 24) & 0xff;
 
+	return 0;
+}
+
+static int handle_tcon_path_resv_for_kernel(unsigned int version)
+{
+	unsigned char *buf;
+	char str[30];
+	const char *ini_value = NULL;
+	unsigned int temp, i, n, block_cnt, data_size, crc32;
+
+	g_lcd_tcon_bin_path_resv_mem = (unsigned char *)malloc(CC_MAX_TCON_BIN_PATH_SIZE);
+	if (!g_lcd_tcon_bin_path_resv_mem) {
+		ALOGE("%s, malloc buffer memory error!!!\n", __func__);
+		return -1;
+	}
+	memset(g_lcd_tcon_bin_path_resv_mem, 0, CC_MAX_TCON_BIN_PATH_SIZE);
+	buf = g_lcd_tcon_bin_path_resv_mem;
+
+	/* detect tcon_path resv_for_kernel exist or not */
+	ini_value = IniGetString("tcon_Path", "TCON_BIN_PATH_K", "null");
+	if (!strcmp(ini_value, "null")) {
+		if (model_debug_flag & DEBUG_TCON)
+			ALOGD("%s, PATH_K not exist, use default path\n", __func__);
+		return -1;
+	}
+
+	/* version */
+	buf[8] = version & 0xff;
+	buf[9] = (version >> 8) & 0xff;
+	buf[10] = (version >> 16) & 0xff;
+	buf[11] = (version >> 24) & 0xff;
+
+	/* data_load_level */
+	ini_value = IniGetString("tcon_Path", "data_load_level", "0");
+	if (model_debug_flag & DEBUG_TCON)
+		ALOGD("%s, data_load_level is (%s)\n", __func__, ini_value);
+	temp = strtoul(ini_value, NULL, 0);
+	buf[12] = temp & 0xff;
+	buf[13] = (temp >> 8) & 0xff;
+	buf[14] = (temp >> 16) & 0xff;
+	buf[15] = (temp >> 24) & 0xff;
+
+	ini_value = IniGetString("tcon_Path", "init_load", "0");
+	if (model_debug_flag & DEBUG_TCON)
+		ALOGD("%s, init_load is (%s)\n", __func__, ini_value);
+	temp = strtoul(ini_value, NULL, 0);
+	buf[20] = temp & 0xff;
+
+	block_cnt = 0;
+	n = 32;
+
+	if (version == 0) {/* tcon data bin: old data format */
+		ini_value = IniGetString("tcon_Path", "TCON_VAC_PATH_K", "null");
+		if (!strcmp(ini_value, "null")) {
+			if (model_debug_flag & DEBUG_TCON)
+				ALOGD("%s, no vac ini file\n", __func__);
+		}
+		strncpy((char *)&buf[n + 4], ini_value, 256);
+		n += 256;
+
+		ini_value = IniGetString("tcon_Path", "TCON_DEMURA_SET_PATH_K", "null");
+		if (!strcmp(ini_value, "null")) {
+			if (model_debug_flag & DEBUG_TCON)
+				ALOGD("%s, no demura_set file\n", __func__);
+		}
+		strncpy((char *)&buf[n + 4], ini_value, 256);
+		n += 256;
+
+		ini_value = IniGetString("tcon_Path", "TCON_DEMURA_LUT_PATH_K", "null");
+		if (!strcmp(ini_value, "null")) {
+			if (model_debug_flag & DEBUG_TCON)
+				ALOGD("%s, no demura_lut file\n", __func__);
+		}
+		strncpy((char *)&buf[n + 4], ini_value, 256);
+		n += 256;
+
+		ini_value = IniGetString("tcon_Path", "TCON_ACC_LUT_PATH_K", "null");
+		if (!strcmp(ini_value, "null")) {
+			if (model_debug_flag & DEBUG_TCON)
+				ALOGD("%s, no acc_lut file\n", __func__);
+		}
+		strncpy((char *)&buf[n + 4], ini_value, 256);
+
+		/* block cnt */
+		block_cnt = 4;
+		buf[16] = block_cnt & 0xff;
+		buf[17] = (block_cnt >> 8) & 0xff;
+		buf[18] = (block_cnt >> 16) & 0xff;
+		buf[19] = (block_cnt >> 24) & 0xff;
+	} else {/* tcon data bin: new data format */
+#if defined(CONFIG_DEVICE_PRODUCT_HADRIAN) || defined(CONFIG_DEVICE_PRODUCT_SHINE)
+		for (i = 0; i < 20; i++) {
+#else
+		for (i = 0; i < 32; i++) {
+#endif
+			snprintf(str, 30, "TCON_DATA_%d_BIN_PATH_K", i);
+			ini_value = IniGetString("tcon_Path", str, "null");
+			if (strcmp(ini_value, "null") == 0)
+				break;
+
+			if (model_debug_flag & DEBUG_TCON) {
+				ALOGD("%s, tcon_path %d is (%s)\n",
+					__func__, i, ini_value);
+			}
+			strncpy((char *)&buf[n + 4], ini_value, 252);
+			block_cnt++;
+			n += 256;
+		}
+
+		/* block cnt */
+		buf[16] = block_cnt & 0xff;
+		buf[17] = (block_cnt >> 8) & 0xff;
+		buf[18] = (block_cnt >> 16) & 0xff;
+		buf[19] = (block_cnt >> 24) & 0xff;
+	}
+
+	/* data size */
+	data_size = 32 + block_cnt * 256;
+	buf[4] = data_size & 0xff;
+	buf[5] = (data_size >> 8) & 0xff;
+	buf[6] = (data_size >> 16) & 0xff;
+	buf[7] = (data_size >> 24) & 0xff;
+
+	/* data check */
+	crc32 = CalCRC32(0, &buf[4], (data_size - 4));
+	buf[0] = crc32 & 0xff;
+	buf[1] = (crc32 >> 8) & 0xff;
+	buf[2] = (crc32 >> 16) & 0xff;
+	buf[3] = (crc32 >> 24) & 0xff;
+
+	return 0;
+}
+
+static int handle_tcon_path(void)
+{
+	char str[30], env_str[30];
+	const char *ini_value = NULL;
+	unsigned int version, header;
+	int i, ret;
+
+	/* version */
+	ini_value = IniGetString("tcon_Path", "version", "0");
+	if (model_debug_flag & DEBUG_TCON)
+		ALOGD("%s, version is (%s)\n", __func__, ini_value);
+	version = strtoul(ini_value, NULL, 0);
+
+	/* tcon_bin_header */
+	ini_value = IniGetString("tcon_Path", "header", "0");
+	if (model_debug_flag & DEBUG_TCON)
+		ALOGD("%s, header is (%s)\n", __func__, ini_value);
+	header = strtoul(ini_value, NULL, 0);
+	snprintf(str, 30, "%d", header);
+	setenv("model_tcon_bin_header", str);
+
+	/* tcon regs bin */
+	ini_value = IniGetString("tcon_Path", "TCON_BIN_PATH", "null");
+	if (!strcmp(ini_value, "null")) {
+		if (model_debug_flag & DEBUG_TCON)
+			ALOGE("%s, tcon bin load file error!\n", __func__);
+	}
+	setenv("model_tcon", ini_value);
+
+	handle_tcon_path_default(version);
+	ret = handle_tcon_path_resv_for_kernel(version);
+	if (ret) {
+		if (g_lcd_tcon_bin_path_resv_mem && g_lcd_tcon_bin_path_mem) {
+			memcpy(g_lcd_tcon_bin_path_resv_mem,
+			       g_lcd_tcon_bin_path_mem,
+			       CC_MAX_TCON_BIN_PATH_SIZE);
+			if (model_debug_flag & DEBUG_TCON)
+				ALOGD("%s, tcon bin path kernel same as uboot\n", __func__);
+		}
+	}
+
 	/* pmu bin */
 	for (i = 0; i < 4; i++) {
 		snprintf(str, 30, "TCON_EXT_B%d_BIN_PATH", i);
@@ -390,23 +585,6 @@ static int handle_tcon_path(void)
 		}
 		setenv(env_str, ini_value);
 	}
-	ini_value = IniGetString("tcon_Path", "TCON_EXT_B2_BIN_PATH", "null");
-	if (strcmp(ini_value, "null") != 0)
-		setenv("model_tcon_ext_b2", ini_value);
-	else if (model_debug_flag & DEBUG_TCON)
-		ALOGE("%s, tcon_ext_b2 bin load file error!\n", __func__);
-
-	ini_value = IniGetString("tcon_Path", "TCON_EXT_B3_BIN_PATH", "null");
-	if (strcmp(ini_value, "null") != 0)
-		setenv("model_tcon_ext_b3", ini_value);
-	else if (model_debug_flag & DEBUG_TCON)
-		ALOGE("%s, tcon_ext_b3 bin load file error!\n", __func__);
-
-	ini_value = IniGetString("tcon_Path", "TCON_EXT_B0_SPI_BIN_PATH", "null");
-	if (strcmp(ini_value, "null") != 0)
-		setenv("model_tcon_ext_b0_spi", ini_value);
-	else if (model_debug_flag & DEBUG_TCON)
-		ALOGE("%s, tcon_ext_b0_spi bin load file error!\n", __func__);
 
 	for (i = 0; i < 4; i++) {
 		snprintf(str, 30, "TCON_EXT_B%d_SPI_BIN_PATH", i);
@@ -419,20 +597,10 @@ static int handle_tcon_path(void)
 		setenv(env_str, ini_value);
 	}
 
-	ini_value = IniGetString("tcon_Path", "TCON_EXT_B2_SPI_BIN_PATH", "null");
-	if (strcmp(ini_value, "null") != 0)
-		setenv("model_tcon_ext_b2_spi", ini_value);
-	else if (model_debug_flag & DEBUG_TCON)
-		ALOGE("%s, tcon_ext_b2_spi bin load file error!\n", __func__);
-
-	ini_value = IniGetString("tcon_Path", "TCON_EXT_B3_SPI_BIN_PATH", "null");
-	if (strcmp(ini_value, "null") != 0)
-		setenv("model_tcon_ext_b3_spi", ini_value);
-	else if (model_debug_flag & DEBUG_TCON)
-		ALOGE("%s, tcon_ext_b3_spi bin load file error!\n", __func__);
-
 	return 0;
 }
+
+
 #endif
 
 static int handle_lcd_basic(struct lcd_attr_s *p_attr)
@@ -839,6 +1007,13 @@ static int handle_lcd_ext_type(struct lcd_ext_attr_s *p_attr)
 	if (model_debug_flag & DEBUG_LCD_EXTERN)
 		ALOGD("%s, value_9 is (%s)\n", __func__, ini_value);
 	p_attr->type.value_9 = strtoul(ini_value, NULL, 0);
+
+	if (p_attr->basic.ext_type == LCD_EXTERN_I2C)
+		gLcdExtCmdSize = p_attr->type.value_3;
+	else if (p_attr->basic.ext_type == LCD_EXTERN_SPI)
+		gLcdExtCmdSize = p_attr->type.value_6;
+	else
+		gLcdExtCmdSize = p_attr->type.value_9;
 
 	return 0;
 }
@@ -2002,8 +2177,9 @@ static int handle_tcon_bin(void)
 
 static int handle_tcon_ext_pmu_data(int index, int flag, unsigned char *buf)
 {
-	char *file_name, str[2][30];
-	unsigned int data_size = 0, i, file_find = 0;
+	char str[2][30];
+	unsigned int data_size = 0, i;
+	int ret = 0;
 
 	if (!buf) {
 		ALOGE("%s, buf is null\n", __func__);
@@ -2017,31 +2193,9 @@ static int handle_tcon_ext_pmu_data(int index, int flag, unsigned char *buf)
 		return -1;
 	}
 
-	sprintf(str[0], "model_tcon_ext_b%d_spi", index);
-	sprintf(str[1], "model_tcon_ext_b%d", index);
-	while (i < 2) {
-		file_name = getenv(str[i]);
-		if (file_name == NULL) {
-			if (model_debug_flag & DEBUG_NORMAL)
-				ALOGD("%s: no %s path\n", __func__, str[i]);
-		} else {
-			if (iniIsFileExist(file_name)) {
-				if (model_debug_flag & DEBUG_NORMAL)
-					ALOGD("%s: %s: %s\n", __func__, str[i], file_name);
-				file_find = 1;
-				break;
-			}
-			if (model_debug_flag & DEBUG_NORMAL) {
-				ALOGE("%s: %s: \"%s\" not exist.\n",
-					__func__, str[i], file_name);
-			}
-		}
-		i++;
-	}
-	if (file_find == 0)
-		return -1;
-
-	data_size = read_bin_file(file_name, LCD_EXTERN_INIT_ON_MAX);
+	sprintf(str[0], "tcon_pmu_data");
+	sprintf(str[1], "null");
+	data_size = get_tcon_bin_size_by_id(TCON_B0_SPI);
 	if (data_size == 0) {
 		ALOGE("%s, %s data_size %d error!\n", __func__, str[i], data_size);
 		return -1;
@@ -2054,11 +2208,19 @@ static int handle_tcon_ext_pmu_data(int index, int flag, unsigned char *buf)
 
 	if (flag) { /* data with reg addr auto fill */
 		buf[0] = (data_size + 1); /* data size include reg start */
-		buf[1] = 0x00;            /* reg start */
-		GetBinData(&buf[2], data_size);
+		buf[1] = 0x00;			  /* reg start */
+		ret = read_tcon_bin_data_by_id(&buf[2], data_size, TCON_B0_SPI);
+		if (ret) {
+			ALOGE("%s. can't read tcon_b0_spi_bin data", __func__);
+			return -1;
+		}
 	} else {
 		buf[0] = data_size;
-		GetBinData(&buf[1], data_size);
+		ret = read_tcon_bin_data_by_id(&buf[1], data_size, TCON_B0_SPI);
+		if (ret) {
+			ALOGE("%s. can't read tcon_b0_spi_bin data", __func__);
+			return -1;
+		}
 	}
 
 	if (model_debug_flag & DEBUG_LCD_EXTERN) {
@@ -2071,9 +2233,7 @@ static int handle_tcon_ext_pmu_data(int index, int flag, unsigned char *buf)
 	if (model_debug_flag & DEBUG_NORMAL)
 		ALOGD("%s %s finish\n", __func__, str[i]);
 
-	BinFileUninit();
-
-	return 0;
+	return ret;
 }
 
 #define TCON_VAC_SET_PARAM_NUM    3
@@ -2337,82 +2497,81 @@ int handle_tcon_demura_set(unsigned char *demura_set_data,
 			   unsigned int demura_set_size)
 {
 	unsigned long int bin_size;
-	char *file_name;
+	int n, ret = 0;
 
-	file_name = getenv("model_tcon_demura_set");
-	if (file_name == NULL) {
-		if (model_debug_flag & DEBUG_NORMAL)
-			ALOGD("%s, no model_tcon_demura_set path\n", __func__);
-		return -1;
-	}
-
-	if ((demura_set_data == NULL) || (!demura_set_size)) {
+	n=8;
+	if (!demura_set_data || !demura_set_size) {
 		ALOGE("%s, buffer or size error!!!\n", __func__);
 		return -1;
 	}
 
-	if (model_debug_flag & DEBUG_NORMAL)
-		ALOGD("%s: model_tcon_demura_set: %s\n", __func__, file_name);
-	if (!iniIsFileExist(file_name)) {
-		ALOGE("%s, file name \"%s\" not exist.\n", __func__, file_name);
-		return -1;
-	}
-
-	bin_size = read_bin_file(file_name, CC_MAX_TCON_DEMURA_SET_SIZE);
-	if (!bin_size || (bin_size > demura_set_size)) {
+	bin_size = get_tcon_bin_size_by_id(TCON_DEMURA_SET);
+	if (!bin_size || bin_size > demura_set_size) {
 		ALOGE("%s, bin_size 0x%lx error!(memory_size 0x%x)\n",
 		      __func__, bin_size, demura_set_size);
 		return -1;
 	}
 
-	GetBinData(demura_set_data, bin_size);
+	ret = read_tcon_bin_data_by_id(&demura_set_data[n], bin_size, TCON_DEMURA_SET);
+	if (ret) {
+		ALOGE("%s, can't read tcon_demura_set in cri_partition\n", __func__);
+		return -1;
+	}
+
+	demura_set_data[0] = bin_size & 0xff;
+	demura_set_data[1] = (bin_size >> 8) & 0xff;
+	demura_set_data[2] = (bin_size >> 16) & 0xff;
+	demura_set_data[3] = (bin_size >> 24) & 0xff;
+
+	demura_set_data[4] = model_data_checksum(&demura_set_data[8], bin_size);
+	demura_set_data[5] = model_data_lrc(&demura_set_data[8], bin_size);
+	demura_set_data[6] = 0x55;
+	demura_set_data[7] = 0xaa;
 
 	if (model_debug_flag & DEBUG_NORMAL)
 		ALOGD("%s finish\n", __func__);
 
-	BinFileUninit();
-
-	return 0;
+	return ret;
 }
 
 int handle_tcon_demura_lut(unsigned char *demura_lut_data,
 			   unsigned int demura_lut_size)
 {
-	unsigned long int bin_size;
-	char *file_name;
+	unsigned long bin_size;
+	int n, ret = 0;
 
-	file_name = getenv("model_tcon_demura_lut");
-	if (file_name == NULL) {
-		if (model_debug_flag & DEBUG_NORMAL)
-			ALOGD("%s, no model_tcon_demura_lut path\n", __func__);
-		return -1;
-	}
-
-	if ((demura_lut_data == NULL) || (!demura_lut_size)) {
+	n = 8;
+	if (!demura_lut_data || !demura_lut_size) {
 		ALOGE("%s, buffer memory or size error!!!\n", __func__);
 		return -1;
 	}
 
-	if (model_debug_flag & DEBUG_NORMAL)
-		ALOGD("%s: model_tcon_demura_lut: %s\n", __func__, file_name);
-	if (!iniIsFileExist(file_name)) {
-		ALOGE("%s, file name \"%s\" not exist.\n", __func__, file_name);
-		return -1;
-	}
-
-	bin_size = read_bin_file(file_name, CC_MAX_TCON_DEMURA_LUT_SIZE);
-	if (!bin_size || (bin_size > demura_lut_size)) {
+	bin_size = get_tcon_bin_size_by_id(TCON_DEMURA_LUT);
+	if (!bin_size || bin_size > demura_lut_size) {
 		ALOGE("%s, bin_size 0x%lx error!(memory_size 0x%x)\n",
 		      __func__, bin_size, demura_lut_size);
 		return -1;
 	}
 
-	GetBinData(demura_lut_data, bin_size);
+	ret = read_tcon_bin_data_by_id(&demura_lut_data[n], bin_size, TCON_DEMURA_LUT);
+	if (ret) {
+		ALOGE("%s, con't read demura_lut from cri partition\n", __func__);
+		return -1;
+	}
+
+	demura_lut_data[0] = bin_size & 0xff;
+	demura_lut_data[1] = (bin_size >> 8) & 0xff;
+	demura_lut_data[2] = (bin_size >> 16) & 0xff;
+	demura_lut_data[3] = (bin_size >> 24) & 0xff;
+
+	demura_lut_data[4] = model_data_checksum(&demura_lut_data[8], bin_size);
+	demura_lut_data[5] = model_data_lrc(&demura_lut_data[8], bin_size);
+	demura_lut_data[6] = 0x55;
+	demura_lut_data[7] = 0xaa;
+
 
 	if (model_debug_flag & DEBUG_NORMAL)
 		ALOGD("%s finish\n", __func__);
-
-	BinFileUninit();
 
 	return 0;
 }
@@ -2754,13 +2913,43 @@ int parse_model_sum(const char *file_name, char *model_name)
 	return 0;
 }
 
+#ifdef CONFIG_DEVICE_PRODUCT_SHINE
+void model_name_convert_for_firetv_odm(char *model_name, int size)
+{
+	#define ITEM "/firetv_odm/"
+	char model_name_temp[256] = {0};
+
+	if(NULL == model_name) {
+		printf("[%s, %d] bad param\n", __FUNCTION__, __LINE__);
+		return;
+	}
+
+	if(strlen(model_name) <= strlen(ITEM)) {
+		printf("[%s, %d] bad param\n", __FUNCTION__, __LINE__);
+		return;
+	}
+
+	strcpy(model_name_temp, model_name);
+	if(0 == strncmp(model_name_temp, ITEM, strlen(ITEM))) {
+		memset(model_name, 0x00, size);
+		sprintf(model_name, "%s%s", "/mnt/vendor", model_name_temp);
+	}
+
+	return;
+}
+#endif
+
 const char *get_model_sum_path(void)
 {
 	char *model_path;
 
 #if defined(CONFIG_IDME)
 	if (idme_get_var_external(MODEL_CONFIG_FILE_PATH, model_config_file, sizeof(model_config_file)) == 0) {
-		printf("get idme model config file: %s\n", model_config_file);
+		printf("[%s, %d] get idme model config file %s\n",  __FUNCTION__, __LINE__, model_config_file);
+		#ifdef CONFIG_DEVICE_PRODUCT_SHINE
+		model_name_convert_for_firetv_odm(model_config_file, sizeof(model_config_file));
+		printf("[%s, %d] after convert get idme model config file %s\n",  __FUNCTION__, __LINE__, model_config_file);
+		#endif
 		return model_config_file;
 	}
 	else
